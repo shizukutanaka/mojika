@@ -1,0 +1,76 @@
+"""End-to-end local transcription pipeline and output writing."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+from .formats import segments_to_srt, segments_to_txt, segments_to_vtt
+from .media import ConversionCancelled, convert_to_wav16k, validate_input_file
+from .transcriber import Transcriber, TranscriptionCancelled, TranscriptionResult
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    transcript: TranscriptionResult
+    output_paths: dict[str, Path]
+
+
+def _available_path(directory: Path, stem: str, suffix: str) -> Path:
+    candidate = directory / f"{stem}{suffix}"
+    counter = 1
+    while candidate.exists():
+        candidate = directory / f"{stem}_{counter}{suffix}"
+        counter += 1
+    return candidate
+
+
+def write_outputs(result: TranscriptionResult, source_path: str | Path, output_dir: str | Path | None = None) -> dict[str, Path]:
+    source = Path(source_path)
+    directory = Path(output_dir) if output_dir is not None else source.parent
+    directory.mkdir(parents=True, exist_ok=True)
+    renderers = {
+        "txt": segments_to_txt,
+        "srt": segments_to_srt,
+        "vtt": segments_to_vtt,
+    }
+    paths: dict[str, Path] = {}
+    for kind, renderer in renderers.items():
+        path = _available_path(directory, source.stem, f".{kind}")
+        path.write_text(renderer(result.segments), encoding="utf-8", newline="\n")
+        paths[kind] = path
+    return paths
+
+
+def transcribe_media_file(
+    input_path: str | Path,
+    output_dir: str | Path | None = None,
+    model_path: str | Path | None = None,
+    transcriber: Transcriber | None = None,
+    cancel_event: threading.Event | None = None,
+    progress_callback: Callable[[float, str], None] | None = None,
+) -> PipelineResult:
+    source = validate_input_file(input_path)
+    if progress_callback:
+        progress_callback(0.0, "converting")
+    try:
+        wav_path, tempdir = convert_to_wav16k(source, cancel_event=cancel_event)
+    except ConversionCancelled as exc:
+        raise TranscriptionCancelled() from exc
+    try:
+        if progress_callback:
+            progress_callback(0.02, "transcribing")
+        engine = transcriber or Transcriber(model_path=model_path)
+
+        def progress(fraction: float) -> None:
+            if progress_callback:
+                progress_callback(0.02 + (fraction * 0.98), "transcribing")
+
+        transcript = engine.transcribe(wav_path, cancel_event=cancel_event, progress_callback=progress)
+        output_paths = write_outputs(transcript, source, output_dir=output_dir)
+        return PipelineResult(transcript=transcript, output_paths=output_paths)
+    finally:
+        if tempdir is not None:
+            tempdir.cleanup()

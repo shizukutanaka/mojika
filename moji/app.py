@@ -1,0 +1,271 @@
+"""customtkinter desktop UI for Moji."""
+
+from __future__ import annotations
+
+import threading
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+
+from .config import load_config, payment_button_visible
+from .formats import segments_to_txt
+from .constants import APP_NAME, SUPPORTED_EXTENSIONS
+from .i18n import Translator
+from .media import MediaError, validate_input_file
+from .pipeline import transcribe_media_file
+from .pricing import cloud_equivalent_cost, format_cost_usd_jpy
+from .transcriber import TranscriptionCancelled
+
+try:
+    from tkinterdnd2 import DND_FILES, TkinterDnD
+
+    _DND_AVAILABLE = True
+except Exception:  # pragma: no cover - depends on platform packaging
+    DND_FILES = None
+    TkinterDnD = None
+    _DND_AVAILABLE = False
+
+
+if _DND_AVAILABLE:
+    class _BaseRoot(ctk.CTk, TkinterDnD.DnDWrapper):  # type: ignore[misc]
+        pass
+else:
+    class _BaseRoot(ctk.CTk):
+        pass
+
+
+class MojiApp(_BaseRoot):
+    def __init__(self):
+        super().__init__()
+        if _DND_AVAILABLE:
+            try:
+                self.TkdndVersion = TkinterDnD._require(self)  # type: ignore[union-attr]
+            except Exception:
+                pass
+
+        self.translator = Translator()
+        self.config = load_config()
+        self.cancel_event = threading.Event()
+        self.worker: threading.Thread | None = None
+        self.output_text = ""
+        self.language_names = {"en": "English", "ja": "日本語"}
+        self.language_codes = {value: key for key, value in self.language_names.items()}
+
+        self.title(APP_NAME)
+        self.geometry("760x620")
+        self.minsize(620, 500)
+        ctk.set_appearance_mode("System")
+        ctk.set_default_color_theme("blue")
+
+        self._build_ui()
+        self._apply_language()
+        self._setup_dnd()
+
+    def _build_ui(self) -> None:
+        self.grid_columnconfigure(0, weight=1)
+        self.grid_rowconfigure(2, weight=1)
+
+        header = ctk.CTkFrame(self)
+        header.grid(row=0, column=0, sticky="ew", padx=16, pady=(16, 8))
+        header.grid_columnconfigure(0, weight=1)
+        self.title_label = ctk.CTkLabel(header, font=ctk.CTkFont(size=22, weight="bold"))
+        self.title_label.grid(row=0, column=0, sticky="w", padx=12, pady=12)
+        self.language_label = ctk.CTkLabel(header)
+        self.language_label.grid(row=0, column=1, sticky="e", padx=(8, 4))
+        self.language_menu = ctk.CTkOptionMenu(
+            header,
+            values=list(self.language_codes.keys()),
+            command=self._on_language_change,
+            width=110,
+        )
+        self.language_menu.set(self.language_names[self.translator.language])
+        self.language_menu.grid(row=0, column=2, sticky="e", padx=(0, 12))
+
+        self.drop_frame = ctk.CTkFrame(self, border_width=2, border_color=("gray65", "gray35"))
+        self.drop_frame.grid(row=1, column=0, sticky="ew", padx=16, pady=8)
+        self.drop_frame.grid_columnconfigure(0, weight=1)
+        self.drop_label = ctk.CTkLabel(self.drop_frame, font=ctk.CTkFont(size=18, weight="bold"))
+        self.drop_label.grid(row=0, column=0, padx=16, pady=(24, 4))
+        self.drop_subtitle = ctk.CTkLabel(self.drop_frame, text_color=("gray30", "gray70"))
+        self.drop_subtitle.grid(row=1, column=0, padx=16, pady=(0, 12))
+        self.open_button = ctk.CTkButton(self.drop_frame, command=self._choose_file)
+        self.open_button.grid(row=2, column=0, padx=16, pady=(0, 22))
+
+        middle = ctk.CTkFrame(self)
+        middle.grid(row=2, column=0, sticky="nsew", padx=16, pady=8)
+        middle.grid_columnconfigure(0, weight=1)
+        middle.grid_rowconfigure(2, weight=1)
+
+        self.progress_label = ctk.CTkLabel(middle, anchor="w")
+        self.progress_label.grid(row=0, column=0, sticky="ew", padx=12, pady=(12, 4))
+        self.cancel_button = ctk.CTkButton(middle, command=self._cancel, state="disabled", width=100)
+        self.cancel_button.grid(row=0, column=1, padx=12, pady=(12, 4))
+        self.progress = ctk.CTkProgressBar(middle)
+        self.progress.grid(row=1, column=0, columnspan=2, sticky="ew", padx=12, pady=(0, 10))
+        self.progress.set(0)
+
+        self.textbox = ctk.CTkTextbox(middle, wrap="word")
+        self.textbox.grid(row=2, column=0, columnspan=2, sticky="nsew", padx=12, pady=(0, 8))
+        self.copy_button = ctk.CTkButton(middle, command=self._copy_text, state="disabled")
+        self.copy_button.grid(row=3, column=0, columnspan=2, pady=(0, 12))
+
+        self.success_frame = ctk.CTkFrame(self)
+        self.success_frame.grid(row=3, column=0, sticky="ew", padx=16, pady=(8, 4))
+        self.success_frame.grid_columnconfigure(0, weight=1)
+        self.success_title = ctk.CTkLabel(self.success_frame, font=ctk.CTkFont(size=17, weight="bold"))
+        self.success_title.grid(row=0, column=0, sticky="w", padx=12, pady=(12, 2))
+        self.success_detail = ctk.CTkLabel(self.success_frame, anchor="w", justify="left", wraplength=680)
+        self.success_detail.grid(row=1, column=0, sticky="ew", padx=12, pady=2)
+        self.cost_label = ctk.CTkLabel(self.success_frame, anchor="w", justify="left", wraplength=680)
+        self.cost_label.grid(row=2, column=0, sticky="ew", padx=12, pady=2)
+        self.support_label = ctk.CTkLabel(self.success_frame, anchor="w", justify="left", wraplength=680)
+        self.support_label.grid(row=3, column=0, sticky="ew", padx=12, pady=2)
+        self.pay_button = ctk.CTkButton(self.success_frame, command=self._open_store)
+        if payment_button_visible(self.config):
+            self.pay_button.grid(row=4, column=0, sticky="w", padx=12, pady=(8, 12))
+        self.success_frame.grid_remove()
+
+        self.status_label = ctk.CTkLabel(self, anchor="w")
+        self.status_label.grid(row=4, column=0, sticky="ew", padx=18, pady=(4, 12))
+
+    def _setup_dnd(self) -> None:
+        if not _DND_AVAILABLE:
+            return
+        try:
+            for widget in (self, self.drop_frame):
+                widget.drop_target_register(DND_FILES)
+                widget.dnd_bind("<<Drop>>", self._on_drop)
+        except Exception:
+            pass
+
+    def _apply_language(self) -> None:
+        t = self.translator.t
+        self.title(t("app_title"))
+        self.title_label.configure(text=t("app_title"))
+        self.language_label.configure(text=t("language"))
+        self.drop_label.configure(text=t("drop_prompt"))
+        self.drop_subtitle.configure(text=t("drop_subtitle"))
+        self.open_button.configure(text=t("open_file"))
+        self.cancel_button.configure(text=t("cancel"))
+        self.copy_button.configure(text=t("copy"))
+        self.success_title.configure(text=t("success_title"))
+        self.success_detail.configure(text=t("success_detail"))
+        self.support_label.configure(text=t("support_prompt"))
+        self.pay_button.configure(text=t("support_button"))
+        if not self.worker or not self.worker.is_alive():
+            self.status_label.configure(text=t("ready"))
+            self.progress_label.configure(text="")
+
+    def _on_language_change(self, display_name: str) -> None:
+        code = self.language_codes.get(display_name, "en")
+        self.translator.set_language(code)
+        self._apply_language()
+
+    def _on_drop(self, event) -> None:  # pragma: no cover - platform integration
+        try:
+            items = self.tk.splitlist(event.data)
+        except Exception:
+            items = str(event.data).split()
+        if items:
+            self._start_file(str(items[0]))
+
+    def _choose_file(self) -> None:
+        patterns = " ".join(f"*{ext}" for ext in sorted(SUPPORTED_EXTENSIONS))
+        filename = filedialog.askopenfilename(filetypes=[("Audio/Video", patterns), ("All files", "*")])
+        if filename:
+            self._start_file(filename)
+
+    def _start_file(self, filename: str) -> None:
+        if self.worker and self.worker.is_alive():
+            return
+        try:
+            source = validate_input_file(filename)
+        except MediaError as exc:
+            key = str(exc)
+            if key in ("missing_file", "invalid_file"):
+                messagebox.showerror(APP_NAME, self.translator.t(key))
+            else:
+                messagebox.showerror(APP_NAME, self.translator.t("error", message=key))
+            return
+
+        self.cancel_event.clear()
+        self.output_text = ""
+        self.textbox.delete("1.0", "end")
+        self.copy_button.configure(state="disabled")
+        self.open_button.configure(state="disabled")
+        self.cancel_button.configure(state="normal")
+        self.success_frame.grid_remove()
+        self.progress.set(0)
+        self.status_label.configure(text=self.translator.t("transcribing"))
+
+        self.worker = threading.Thread(target=self._run_transcription, args=(source,), daemon=True)
+        self.worker.start()
+
+    def _run_transcription(self, source: Path) -> None:
+        try:
+            result = transcribe_media_file(
+                source,
+                cancel_event=self.cancel_event,
+                progress_callback=lambda fraction, stage: self.after(0, self._on_progress, fraction, stage),
+            )
+        except TranscriptionCancelled:
+            self.after(0, self._on_cancelled)
+        except Exception as exc:
+            self.after(0, self._on_error, exc)
+        else:
+            self.after(0, self._on_success, result)
+
+    def _on_progress(self, fraction: float, stage: str) -> None:
+        self.progress.set(max(0.0, min(1.0, fraction)))
+        stage_text = self.translator.t(stage if stage in ("converting", "transcribing") else "transcribing")
+        percent = self.translator.t("progress_percent", percent=fraction * 100)
+        self.progress_label.configure(text=f"{stage_text} {percent}")
+
+    def _on_success(self, result) -> None:
+        transcript_text = segments_to_txt(result.transcript.segments)
+        self.output_text = transcript_text
+        self.textbox.delete("1.0", "end")
+        self.textbox.insert("1.0", transcript_text)
+        self.copy_button.configure(state="normal" if transcript_text else "disabled")
+        self.open_button.configure(state="normal")
+        self.cancel_button.configure(state="disabled")
+        self.progress.set(1)
+        cost = cloud_equivalent_cost(result.transcript.duration_seconds)
+        self.cost_label.configure(text=self.translator.t("cloud_value", cost=format_cost_usd_jpy(cost)))
+        self.success_frame.grid()
+        self.status_label.configure(text=self.translator.t("success_title"))
+        self.progress_label.configure(text=self.translator.t("progress_percent", percent=100))
+
+    def _on_cancelled(self) -> None:
+        self.open_button.configure(state="normal")
+        self.cancel_button.configure(state="disabled")
+        self.status_label.configure(text=self.translator.t("cancelled"))
+        self.progress_label.configure(text="")
+
+    def _on_error(self, exc: Exception) -> None:
+        self.open_button.configure(state="normal")
+        self.cancel_button.configure(state="disabled")
+        self.status_label.configure(text=self.translator.t("error", message=str(exc)))
+        self.progress_label.configure(text="")
+
+    def _cancel(self) -> None:
+        self.cancel_event.set()
+        self.cancel_button.configure(state="disabled")
+
+    def _copy_text(self) -> None:
+        if not self.output_text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(self.output_text)
+        self.status_label.configure(text=self.translator.t("copied"))
+
+    def _open_store(self) -> None:
+        if payment_button_visible(self.config):
+            webbrowser.open(self.config.store_url, new=2)
+
+
+def main() -> None:
+    app = MojiApp()
+    app.mainloop()
