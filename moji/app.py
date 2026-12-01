@@ -12,7 +12,7 @@ import customtkinter as ctk
 from .config import load_config, payment_button_visible
 from .formats import segments_to_txt
 from .constants import APP_NAME, SUPPORTED_EXTENSIONS
-from .i18n import Translator
+from .i18n import LANGUAGE_NAMES, Translator, detect_system_language
 from .media import MediaError, validate_input_file
 from .pipeline import transcribe_media_file
 from .pricing import cloud_equivalent_cost, format_cost_usd_jpy
@@ -45,12 +45,12 @@ class MojiApp(_BaseRoot):
             except Exception:
                 pass
 
-        self.translator = Translator()
+        self.translator = Translator(detect_system_language())
         self.config = load_config()
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         self.output_text = ""
-        self.language_names = {"en": "English", "ja": "日本語"}
+        self.language_names = dict(LANGUAGE_NAMES)
         self.language_codes = {value: key for key, value in self.language_names.items()}
 
         self.title(APP_NAME)
@@ -78,7 +78,7 @@ class MojiApp(_BaseRoot):
             header,
             values=list(self.language_codes.keys()),
             command=self._on_language_change,
-            width=110,
+            width=140,
         )
         self.language_menu.set(self.language_names[self.translator.language])
         self.language_menu.grid(row=0, column=2, sticky="e", padx=(0, 12))
