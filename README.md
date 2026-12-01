@@ -15,7 +15,7 @@ The only payment path is an optional pay-what-you-want button shown on the succe
 - Local faster-whisper inference using the small model with `compute_type="int8"`
 - TXT, SRT, and VTT output files
 - Result display and copy button
-- 20-language UI switching
+- 95-language UI switching
 - Progress display and cooperative cancellation
 - Success-screen-only local price comparison: Rev-style cloud transcription benchmark at $0.25/minute, displayed in USD and JPY
 - Optional HTTPS store button only when `store_url` is set
@@ -119,7 +119,7 @@ Expected size depends on the exact dependency and ffmpeg builds. Check the final
 - `moji/media.py` — input validation and fixed-argument ffmpeg/ffprobe calls
 - `moji/formats.py` — pure TXT/SRT/VTT generation
 - `moji/pricing.py` — pure local cloud-price conversion
-- `moji/i18n.py` — dictionary-backed strings for 20 languages
+- `moji/i18n.py` — dictionary-backed strings for 95 languages
 - `moji/pipeline.py` — end-to-end conversion, transcription, and output writing
 - `tests/` — unit tests for subtitles, pricing, i18n, config/payment visibility, validation, outputs, and absence of network client code
 
@@ -142,7 +142,7 @@ Mojika は音声・動画ファイルを利用者の端末内だけで文字起�
 - faster-whisper small を `compute_type="int8"` でローカル実行
 - TXT / SRT / VTT の保存
 - 結果表示とコピー
-- 20言語 UI 切替
+- 95言語 UI 切替
 - 進捗表示とキャンセル
 - 成功画面だけで、Rev 相当のクラウド分単位課金（1分 $0.25）を端末内で USD/JPY に換算表示
 - `store_url` 設定時だけ任意払いボタンを表示

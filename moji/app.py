@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from .config import load_config, payment_button_visible
+from .config import AppConfig, load_config, payment_button_visible, save_config
 from .formats import segments_to_txt
 from .constants import APP_NAME, SUPPORTED_EXTENSIONS
 from .i18n import LANGUAGE_NAMES, Translator, detect_system_language
@@ -36,6 +36,10 @@ else:
         pass
 
 
+def resolve_initial_language(config: AppConfig) -> str:
+    return config.language or detect_system_language()
+
+
 class MojiApp(_BaseRoot):
     def __init__(self):
         super().__init__()
@@ -45,8 +49,8 @@ class MojiApp(_BaseRoot):
             except Exception:
                 pass
 
-        self.translator = Translator(detect_system_language())
         self.config = load_config()
+        self.translator = Translator(resolve_initial_language(self.config))
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
         self.output_text = ""
@@ -162,6 +166,11 @@ class MojiApp(_BaseRoot):
         code = self.language_codes.get(display_name, "en")
         self.translator.set_language(code)
         self._apply_language()
+        try:
+            self.config = AppConfig(store_url=self.config.store_url, language=code)
+            save_config(self.config)
+        except Exception:
+            pass
 
     def _on_drop(self, event) -> None:  # pragma: no cover - platform integration
         try:

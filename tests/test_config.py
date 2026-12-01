@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from moji.config import AppConfig, load_config, payment_button_visible
+from moji.config import AppConfig, load_config, payment_button_visible, save_config
 
 
 def test_payment_button_hidden_when_store_url_empty():
@@ -25,3 +25,27 @@ def test_load_config_missing_malformed_and_valid(tmp_path: Path):
     good = tmp_path / "good.json"
     good.write_text('{"store_url":" https://store.example.com/x "}', encoding="utf-8")
     assert load_config(good).store_url == "https://store.example.com/x"
+
+
+def test_language_round_trips_and_preserves_store_url(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = AppConfig(store_url="https://store.example.com/product", language="nb")
+    save_config(original, path)
+    loaded = load_config(path)
+    assert loaded.store_url == original.store_url
+    assert loaded.language == "nb"
+
+
+def test_invalid_saved_language_is_ignored(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text('{"store_url":"https://store.example.com/x","language":"xx"}', encoding="utf-8")
+    assert load_config(path).language == ""
+
+
+def test_save_config_preserves_unrelated_keys(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text('{"store_url":"https://store.example.com/x","custom":true}', encoding="utf-8")
+    save_config(AppConfig(store_url="https://store.example.com/x", language="fil"), path)
+    text = path.read_text(encoding="utf-8")
+    assert '"custom": true' in text
+    assert load_config(path).language == "fil"
