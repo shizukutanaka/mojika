@@ -5,19 +5,31 @@ set "LOG=%~dp0build-mojika.log"
 echo Mojika Windows build > "%LOG%"
 echo Started: %DATE% %TIME% >> "%LOG%"
 
+rem Python must be 64-bit 3.12 or 3.13. A 32-bit or newer Python cannot
+rem install the pinned dependencies, so verify version and bitness
+rem instead of trusting the first interpreter that answers.
 set "PYCMD="
-py -3.13 --version >nul 2>&1 && set "PYCMD=py -3.13"
-if not defined PYCMD py -3.12 --version >nul 2>&1 && set "PYCMD=py -3.12"
-if not defined PYCMD py -3 --version >nul 2>&1 && set "PYCMD=py -3"
-if not defined PYCMD python --version >nul 2>&1 && set "PYCMD=python"
+call :try_py "py -3.13"
+if not defined PYCMD call :try_py "py -3.12"
+if not defined PYCMD call :try_py "py -3"
+if not defined PYCMD call :try_py "python"
 if not defined PYCMD (
-  echo Python was not found. Install Python 3.12 or 3.13 from python.org, then run this file again.
+  echo 64-bit Python 3.12 or 3.13 was not found.
+  echo Install 64-bit Python 3.12 or 3.13 from python.org, then run this file again.
+  echo A 32-bit Python or Python 3.14+ cannot build Mojika.
   pause
   exit /b 1
 )
 echo Using Python: %PYCMD% >> "%LOG%"
-%PYCMD% --version >> "%LOG%" 2>&1
+%PYCMD% -c "import sys,struct; print(sys.version); print(struct.calcsize('P')*8, 'bit')" >> "%LOG%" 2>&1
 
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" -c "import sys,struct; sys.exit(0 if sys.version_info[:2] in ((3,12),(3,13)) and struct.calcsize('P')*8==64 else 1)" >nul 2>&1
+  if errorlevel 1 (
+    echo Existing .venv uses an unsupported Python. Recreating it...
+    rmdir /s /q ".venv"
+  )
+)
 if not exist ".venv\Scripts\python.exe" (
   echo Creating virtual environment...
   %PYCMD% -m venv .venv >> "%LOG%" 2>&1
@@ -64,6 +76,7 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+if not exist "dist\Mojika\bin" mkdir "dist\Mojika\bin"
 copy /y "bin\*.dll" "dist\Mojika\bin\" >> "%LOG%" 2>&1
 copy /y "bin\LICENSE.txt" "dist\Mojika\bin\" >> "%LOG%" 2>&1
 
@@ -86,3 +99,9 @@ echo SUCCESS: Mojika-Windows.zip was created in this folder.
 echo For a first check, run dist\Mojika\Mojika.exe and transcribe a short file.
 echo Details are in build-mojika.log
 pause
+exit /b 0
+
+:try_py
+%~1 -c "import sys,struct; sys.exit(0 if sys.version_info[:2] in ((3,12),(3,13)) and struct.calcsize('P')*8==64 else 1)" >nul 2>&1
+if not errorlevel 1 set "PYCMD=%~1"
+goto :eof
