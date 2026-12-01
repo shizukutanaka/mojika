@@ -5,8 +5,10 @@ from types import SimpleNamespace
 
 import pytest
 
+import moji.app as app_module
+from moji.config import AppConfig, load_config, save_config
 from moji.constants import SUPPORTED_LANGUAGES
-from moji.i18n import TRANSLATIONS, Translator, detect_system_language, normalize_language
+from moji.i18n import LANGUAGE_NAMES, TRANSLATIONS, Translator, detect_system_language, normalize_language
 
 
 def test_language_dictionaries_have_same_keys():
@@ -17,6 +19,15 @@ def test_language_dictionaries_have_same_keys():
 
 def test_translations_cover_exactly_supported_languages():
     assert set(TRANSLATIONS) == set(SUPPORTED_LANGUAGES)
+    assert set(LANGUAGE_NAMES) == set(SUPPORTED_LANGUAGES)
+    assert len(SUPPORTED_LANGUAGES) == 95
+    assert len(TRANSLATIONS["en"]) == 22
+
+
+def test_added_languages_are_sorted_after_original_twenty():
+    added = list(SUPPORTED_LANGUAGES[20:])
+    assert len(added) == 75
+    assert added == sorted(added)
 
 
 def test_placeholders_and_drop_subtitle_are_consistent():
@@ -54,6 +65,9 @@ def test_unknown_key_returns_key_and_invalid_switch_raises():
         ("zh_TW", "zh-Hant"),
         ("zh_CN", "zh"),
         ("pt_BR", "pt"),
+        ("fil_PH", "fil"),
+        ("nb_NO", "nb"),
+        ("sr_RS", "sr"),
         ("xx_YY", "en"),
         ("", "en"),
     ],
@@ -94,9 +108,30 @@ def test_detect_system_language_falls_back_on_locale_error(monkeypatch):
     assert detect_system_language() == "en"
 
 
-@pytest.mark.parametrize(("langid", "expected"), [(0x0404, "zh-Hant"), (0x0804, "zh"), (0x0411, "ja")])
+@pytest.mark.parametrize(
+    ("langid", "expected"),
+    [(0x0404, "zh-Hant"), (0x0804, "zh"), (0x0411, "ja"), (0x0464, "fil"), (0x0414, "nb"), (0x001A, "sr")],
+)
 def test_detect_system_language_uses_windows_langid(monkeypatch, langid, expected):
     monkeypatch.setattr(sys, "platform", "win32")
     kernel32 = SimpleNamespace(GetUserDefaultUILanguage=lambda: langid)
     monkeypatch.setattr(ctypes, "windll", SimpleNamespace(kernel32=kernel32), raising=False)
     assert detect_system_language() == expected
+
+
+def test_saved_language_round_trip_wins_over_os_detection(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    save_config(AppConfig(language="nb"), path)
+    loaded = load_config(path)
+    monkeypatch.setattr(app_module, "detect_system_language", lambda: "ja")
+    assert loaded.language == "nb"
+    assert app_module.resolve_initial_language(loaded) == "nb"
+
+
+def test_invalid_saved_language_falls_back_to_os_detection(tmp_path, monkeypatch):
+    path = tmp_path / "config.json"
+    path.write_text('{"language":"not-a-language"}', encoding="utf-8")
+    loaded = load_config(path)
+    monkeypatch.setattr(app_module, "detect_system_language", lambda: "ja")
+    assert loaded.language == ""
+    assert app_module.resolve_initial_language(loaded) == "ja"
