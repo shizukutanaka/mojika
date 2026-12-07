@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from moji.config import AppConfig, load_config, payment_button_visible, save_config
+from moji.config import AppConfig, load_config, load_config_detailed, payment_button_visible, save_config
 
 
 def test_payment_button_hidden_when_store_url_empty():
@@ -25,6 +25,29 @@ def test_load_config_missing_malformed_and_valid(tmp_path: Path):
     good = tmp_path / "good.json"
     good.write_text('{"store_url":" https://store.example.com/x "}', encoding="utf-8")
     assert load_config(good).store_url == "https://store.example.com/x"
+
+
+def test_load_config_detailed_reports_malformed_json(tmp_path: Path):
+    path = tmp_path / "bad.json"
+    path.write_text("not json", encoding="utf-8")
+    result = load_config_detailed(path)
+    assert result.config == AppConfig()
+    assert result.error
+
+    invalid_utf8 = tmp_path / "invalid-utf8.json"
+    invalid_utf8.write_bytes(b"\xff")
+    result = load_config_detailed(invalid_utf8)
+    assert result.config == AppConfig()
+    assert result.error
+
+
+def test_load_config_detailed_reports_values_that_cannot_be_used(tmp_path: Path):
+    path = tmp_path / "invalid-values.json"
+    path.write_text('{"store_url":false,"language":"xx"}', encoding="utf-8")
+    result = load_config_detailed(path)
+    assert result.config == AppConfig()
+    assert "store_url must be a string" in result.error
+    assert "unsupported language: xx" in result.error
 
 
 def test_language_round_trips_and_preserves_store_url(tmp_path: Path):

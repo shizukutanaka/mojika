@@ -17,6 +17,12 @@ class AppConfig:
     language: str = ""
 
 
+@dataclass(frozen=True)
+class ConfigLoadResult:
+    config: AppConfig
+    error: str = ""
+
+
 def _valid_store_url(url: str) -> bool:
     if not url:
         return False
@@ -27,23 +33,38 @@ def _valid_store_url(url: str) -> bool:
     return parsed.scheme == "https" and bool(parsed.netloc) and not parsed.username and not parsed.password
 
 
-def load_config(path: str | Path | None = None) -> AppConfig:
+def load_config_detailed(path: str | Path | None = None) -> ConfigLoadResult:
     config_path = Path(path) if path is not None else runtime_root() / CONFIG_FILE_NAME
-    if not config_path.exists():
-        return AppConfig()
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
-        return AppConfig()
+        text = config_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ConfigLoadResult(AppConfig())
+    except (OSError, UnicodeDecodeError) as exc:
+        return ConfigLoadResult(AppConfig(), str(exc))
+    try:
+        raw = json.loads(text)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return ConfigLoadResult(AppConfig(), str(exc))
     if not isinstance(raw, dict):
-        return AppConfig()
+        return ConfigLoadResult(AppConfig(), "configuration file must contain a JSON object")
+
+    errors = []
     store_url = raw.get("store_url", "")
     if not isinstance(store_url, str):
+        errors.append("store_url must be a string")
         store_url = ""
     language = raw.get("language", "")
-    if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
+    if not isinstance(language, str):
+        errors.append("language must be a string")
         language = ""
-    return AppConfig(store_url=store_url.strip(), language=language)
+    elif language and language not in SUPPORTED_LANGUAGES:
+        errors.append(f"unsupported language: {language}")
+        language = ""
+    return ConfigLoadResult(AppConfig(store_url=store_url.strip(), language=language), "; ".join(errors))
+
+
+def load_config(path: str | Path | None = None) -> AppConfig:
+    return load_config_detailed(path).config
 
 
 def save_config(config: AppConfig, path: str | Path | None = None) -> None:
