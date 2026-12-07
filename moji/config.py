@@ -33,7 +33,7 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         return AppConfig()
     try:
         raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, json.JSONDecodeError, RecursionError):
         return AppConfig()
     if not isinstance(raw, dict):
         return AppConfig()
@@ -53,7 +53,7 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
     if config_path.exists():
         try:
             raw = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, json.JSONDecodeError, RecursionError):
             raw = None
         if isinstance(raw, dict):
             data = raw
