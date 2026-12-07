@@ -44,6 +44,17 @@ def test_empty_segments():
     assert segments_to_vtt([]) == "WEBVTT\n\n"
 
 
+def test_vtt_escapes_cue_text_markup_characters():
+    segments = [TranscriptSegment(0.0, 1.0, "Fish & Chips <b>bold</b> 1 < 2 --> end")]
+
+    assert segments_to_vtt(segments) == (
+        "WEBVTT\n"
+        "\n"
+        "00:00:00.000 --> 00:00:01.000\n"
+        "Fish &amp; Chips &lt;b&gt;bold&lt;/b&gt; 1 &lt; 2 --&gt; end\n"
+    )
+
+
 def test_timestamps_clamp_negative_and_round_milliseconds():
     assert timestamp_srt(-1) == "00:00:00,000"
     assert timestamp_vtt(3661.2345) == "01:01:01.234"
