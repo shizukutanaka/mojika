@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from html import escape
 from typing import Iterable
 
 
@@ -56,5 +57,5 @@ def segments_to_vtt(segments: Iterable[TranscriptSegment]) -> str:
         text = segment.text.strip()
         if not text:
             continue
-        cues.append(f"{timestamp_vtt(segment.start)} --> {timestamp_vtt(segment.end)}\n{text}")
+        cues.append(f"{timestamp_vtt(segment.start)} --> {timestamp_vtt(segment.end)}\n{escape(text, quote=False)}")
     return "WEBVTT\n\n" + ("\n\n".join(cues) + "\n" if cues else "")
