@@ -49,3 +49,9 @@ def test_save_config_preserves_unrelated_keys(tmp_path: Path):
     text = path.read_text(encoding="utf-8")
     assert '"custom": true' in text
     assert load_config(path).language == "fil"
+
+
+def test_malformed_saved_store_url_is_hidden_instead_of_crashing(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text('{"store_url":"https://[::1"}', encoding="utf-8")
+    assert not payment_button_visible(load_config(path))

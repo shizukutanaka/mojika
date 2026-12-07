@@ -20,7 +20,10 @@ class AppConfig:
 def _valid_store_url(url: str) -> bool:
     if not url:
         return False
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+    except ValueError:
+        return False
     return parsed.scheme == "https" and bool(parsed.netloc) and not parsed.username and not parsed.password
 
 
