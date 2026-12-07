@@ -169,8 +169,8 @@ class MojiApp(_BaseRoot):
         try:
             self.config = AppConfig(store_url=self.config.store_url, language=code)
             save_config(self.config)
-        except Exception:
-            pass
+        except Exception as exc:
+            self.status_label.configure(text=self.translator.t("error", message=str(exc)))
 
     def _on_drop(self, event) -> None:  # pragma: no cover - platform integration
         try:
