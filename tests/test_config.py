@@ -55,3 +55,20 @@ def test_malformed_saved_store_url_is_hidden_instead_of_crashing(tmp_path: Path)
     path = tmp_path / "config.json"
     path.write_text('{"store_url":"https://[::1"}', encoding="utf-8")
     assert not payment_button_visible(load_config(path))
+
+
+def _deeply_nested_config_payload(depth: int = 10_000) -> str:
+    return '{"unrelated":' + "[" * depth + "0" + "]" * depth + "}"
+
+
+def test_deeply_nested_config_is_treated_as_malformed_on_load(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text(_deeply_nested_config_payload(), encoding="utf-8")
+    assert load_config(path) == AppConfig()
+
+
+def test_deeply_nested_config_is_replaced_on_save(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_text(_deeply_nested_config_payload(), encoding="utf-8")
+    save_config(AppConfig(store_url="https://store.example.com/x", language="en"), path)
+    assert load_config(path) == AppConfig(store_url="https://store.example.com/x", language="en")
