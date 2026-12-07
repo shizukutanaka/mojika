@@ -74,6 +74,41 @@ def test_save_config_preserves_unrelated_keys(tmp_path: Path):
     assert load_config(path).language == "fil"
 
 
+def test_save_config_backs_up_malformed_existing_file(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b'{"store_url":"https://store.example.com/x","custom":true,'
+    path.write_bytes(original)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert load_config(path) == AppConfig(store_url="https://store.example.com/new", language="en")
+    assert path.with_name("config.json.bak").read_bytes() == original
+
+
+def test_save_config_backs_up_invalid_utf8_existing_file(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b"\xff"
+    path.write_bytes(original)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert load_config(path) == AppConfig(store_url="https://store.example.com/new", language="en")
+    assert path.with_name("config.json.bak").read_bytes() == original
+
+
+def test_save_config_does_not_overwrite_an_existing_backup(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b"not json"
+    previous_backup = b"previous backup"
+    path.write_bytes(original)
+    path.with_name("config.json.bak").write_bytes(previous_backup)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert path.with_name("config.json.bak").read_bytes() == previous_backup
+    assert path.with_name("config.json.bak.1").read_bytes() == original
+
+
 def test_malformed_saved_store_url_is_hidden_instead_of_crashing(tmp_path: Path):
     path = tmp_path / "config.json"
     path.write_text('{"store_url":"https://[::1"}', encoding="utf-8")

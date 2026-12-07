@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -67,17 +68,30 @@ def load_config(path: str | Path | None = None) -> AppConfig:
     return load_config_detailed(path).config
 
 
+def _copy_to_unique_backup(config_path: Path) -> Path:
+    backup_path = config_path.with_name(config_path.name + ".bak")
+    index = 1
+    while backup_path.exists():
+        backup_path = config_path.with_name(f"{config_path.name}.bak.{index}")
+        index += 1
+    shutil.copyfile(config_path, backup_path)
+    return backup_path
+
+
 def save_config(config: AppConfig, path: str | Path | None = None) -> None:
     """Persist local configuration while preserving unrelated existing keys."""
     config_path = Path(path) if path is not None else runtime_root() / CONFIG_FILE_NAME
     data: dict[str, object] = {}
+    back_up_existing = False
     if config_path.exists():
         try:
             raw = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, RecursionError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raw = None
         if isinstance(raw, dict):
             data = raw
+        else:
+            back_up_existing = True
     data["store_url"] = config.store_url
     if config.language:
         data["language"] = config.language
@@ -85,6 +99,8 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
         data.pop("language", None)
     temporary_path = config_path.with_name(config_path.name + ".tmp")
     temporary_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if back_up_existing:
+        _copy_to_unique_backup(config_path)
     temporary_path.replace(config_path)
 
 
