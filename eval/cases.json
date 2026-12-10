@@ -1,0 +1,239 @@
+{
+  "cases": [
+    {
+      "fixture": "fixtures/en-accuracy.wav",
+      "id": "en-accuracy",
+      "kind": "accuracy",
+      "language": "en",
+      "sentences": [
+        {
+          "text": "Hello. This is a local transcription test."
+        },
+        {
+          "text": "The meeting starts at nine in the morning."
+        },
+        {
+          "text": "Please save the file before you close the window."
+        }
+      ],
+      "synth": "flite",
+      "thresholds": {
+        "cer_max": 0.15
+      }
+    },
+    {
+      "fixture": "fixtures/ja-accuracy.wav",
+      "id": "ja-accuracy",
+      "kind": "accuracy",
+      "language": "ja",
+      "sentences": [
+        {
+          "text": "こんにちは。これは文字起こしのテストです。",
+          "tts_text": "こんにちは。これは、もじおこしのテストです。"
+        },
+        {
+          "text": "今日は良い天気です。",
+          "tts_text": "きょうは、よいてんきです。"
+        },
+        {
+          "text": "音声は端末の外に送信されません。",
+          "tts_text": "おんせいは、たんまつのそとに、そうしんされません。"
+        }
+      ],
+      "synth": "espeak-ng",
+      "report_only": true,
+      "report_only_reason": "espeak-ng ships Japanese only as mbrola voices; without mbrola data the synthesis is unintelligible to the engine (measured 2026-12-10: language detection missed on ja-accuracy, CER 1.72; ja-boundary recovered only the last two sentences). The numbers are recorded, but no pass/fail is meaningful until a real Japanese voice fixture exists. See eval/README.md."
+    },
+    {
+      "fixture": "fixtures/en-boundary.wav",
+      "id": "en-boundary",
+      "kind": "boundary",
+      "language": "en",
+      "sentences": [
+        {
+          "markers": [
+            "apple"
+          ],
+          "text": "This is marker sentence one. The keyword is apple."
+        },
+        {
+          "markers": [
+            "banana"
+          ],
+          "text": "This is marker sentence two. The keyword is banana."
+        },
+        {
+          "markers": [
+            "cherry"
+          ],
+          "text": "This is marker sentence three. The keyword is cherry."
+        },
+        {
+          "markers": [
+            "dolphin"
+          ],
+          "text": "This is marker sentence four. The keyword is dolphin."
+        },
+        {
+          "markers": [
+            "eagle"
+          ],
+          "text": "This is marker sentence five. The keyword is eagle."
+        },
+        {
+          "markers": [
+            "falcon"
+          ],
+          "text": "This is marker sentence six. The keyword is falcon."
+        },
+        {
+          "markers": [
+            "grape"
+          ],
+          "text": "This is marker sentence seven. The keyword is grape."
+        },
+        {
+          "markers": [
+            "harbor"
+          ],
+          "text": "This is marker sentence eight. The keyword is harbor."
+        },
+        {
+          "markers": [
+            "island"
+          ],
+          "text": "This is marker sentence nine. The keyword is island."
+        },
+        {
+          "markers": [
+            "jungle"
+          ],
+          "text": "This is marker sentence ten. The keyword is jungle."
+        },
+        {
+          "markers": [
+            "kitten"
+          ],
+          "text": "This is marker sentence eleven. The keyword is kitten."
+        },
+        {
+          "markers": [
+            "lemon"
+          ],
+          "text": "This is marker sentence twelve. The keyword is lemon."
+        }
+      ],
+      "synth": "flite",
+      "thresholds": {
+        "length_ratio_max": 1.5,
+        "missing_max": 0,
+        "repeated_max": 0
+      }
+    },
+    {
+      "fixture": "fixtures/ja-boundary.wav",
+      "id": "ja-boundary",
+      "kind": "boundary",
+      "language": "ja",
+      "sentences": [
+        {
+          "markers": [
+            "りんご"
+          ],
+          "text": "1番目のマーカー文です。キーワードはりんごです。",
+          "tts_text": "いちばんめのマーカーぶんです。キーワードは、りんごです。"
+        },
+        {
+          "markers": [
+            "ばなな",
+            "バナナ"
+          ],
+          "text": "2番目のマーカー文です。キーワードはばななです。",
+          "tts_text": "にばんめのマーカーぶんです。キーワードは、ばななです。"
+        },
+        {
+          "markers": [
+            "さくらんぼ"
+          ],
+          "text": "3番目のマーカー文です。キーワードはさくらんぼです。",
+          "tts_text": "さんばんめのマーカーぶんです。キーワードは、さくらんぼです。"
+        },
+        {
+          "markers": [
+            "いるか"
+          ],
+          "text": "4番目のマーカー文です。キーワードはいるかです。",
+          "tts_text": "よんばんめのマーカーぶんです。キーワードは、いるかです。"
+        },
+        {
+          "markers": [
+            "わし",
+            "鷲"
+          ],
+          "text": "5番目のマーカー文です。キーワードはわしです。",
+          "tts_text": "ごばんめのマーカーぶんです。キーワードは、わしです。"
+        },
+        {
+          "markers": [
+            "たか",
+            "鷹"
+          ],
+          "text": "6番目のマーカー文です。キーワードはたかです。",
+          "tts_text": "ろくばんめのマーカーぶんです。キーワードは、たかです。"
+        },
+        {
+          "markers": [
+            "ぶどう",
+            "葡萄"
+          ],
+          "text": "7番目のマーカー文です。キーワードはぶどうです。",
+          "tts_text": "ななばんめのマーカーぶんです。キーワードは、ぶどうです。"
+        },
+        {
+          "markers": [
+            "みなと",
+            "港"
+          ],
+          "text": "8番目のマーカー文です。キーワードはみなとです。",
+          "tts_text": "はちばんめのマーカーぶんです。キーワードは、みなとです。"
+        },
+        {
+          "markers": [
+            "しま",
+            "島"
+          ],
+          "text": "9番目のマーカー文です。キーワードはしまです。",
+          "tts_text": "きゅうばんめのマーカーぶんです。キーワードは、しまです。"
+        },
+        {
+          "markers": [
+            "もり",
+            "森"
+          ],
+          "text": "10番目のマーカー文です。キーワードはもりです。",
+          "tts_text": "じゅうばんめのマーカーぶんです。キーワードは、もりです。"
+        },
+        {
+          "markers": [
+            "こねこ",
+            "子猫"
+          ],
+          "text": "11番目のマーカー文です。キーワードはこねこです。",
+          "tts_text": "じゅういちばんめのマーカーぶんです。キーワードは、こねこです。"
+        },
+        {
+          "markers": [
+            "れもん"
+          ],
+          "text": "12番目のマーカー文です。キーワードはれもんです。",
+          "tts_text": "じゅうにばんめのマーカーぶんです。キーワードは、れもんです。"
+        }
+      ],
+      "synth": "espeak-ng",
+      "report_only": true,
+      "report_only_reason": "espeak-ng ships Japanese only as mbrola voices; without mbrola data the synthesis is unintelligible to the engine (measured 2026-12-10: language detection missed on ja-accuracy, CER 1.72; ja-boundary recovered only the last two sentences). The numbers are recorded, but no pass/fail is meaningful until a real Japanese voice fixture exists. See eval/README.md."
+    }
+  ],
+  "notes": "Evaluation cases for Mojika. 'text' is the reference transcript used for scoring. 'tts_text' is what the speech synthesizer is fed when it differs from the reference orthography (Japanese: espeak-ng is fed the kana reading so the phonemes are correct). 'markers' lists surface variants of the per-sentence keyword used by the boundary checks; matching is done after normalization (katakana is folded to hiragana), so kana variants collapse.",
+  "version": 1
+}

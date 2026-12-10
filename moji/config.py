@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -17,6 +18,12 @@ class AppConfig:
     language: str = ""
 
 
+@dataclass(frozen=True)
+class ConfigLoadResult:
+    config: AppConfig
+    error: str = ""
+
+
 def _valid_store_url(url: str) -> bool:
     if not url:
         return False
@@ -27,36 +34,64 @@ def _valid_store_url(url: str) -> bool:
     return parsed.scheme == "https" and bool(parsed.netloc) and not parsed.username and not parsed.password
 
 
-def load_config(path: str | Path | None = None) -> AppConfig:
+def load_config_detailed(path: str | Path | None = None) -> ConfigLoadResult:
     config_path = Path(path) if path is not None else runtime_root() / CONFIG_FILE_NAME
-    if not config_path.exists():
-        return AppConfig()
     try:
-        raw = json.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError, RecursionError):
-        return AppConfig()
+        text = config_path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ConfigLoadResult(AppConfig())
+    except (OSError, UnicodeDecodeError) as exc:
+        return ConfigLoadResult(AppConfig(), str(exc))
+    try:
+        raw = json.loads(text)
+    except (json.JSONDecodeError, RecursionError) as exc:
+        return ConfigLoadResult(AppConfig(), str(exc))
     if not isinstance(raw, dict):
-        return AppConfig()
+        return ConfigLoadResult(AppConfig(), "configuration file must contain a JSON object")
+
+    errors = []
     store_url = raw.get("store_url", "")
     if not isinstance(store_url, str):
+        errors.append("store_url must be a string")
         store_url = ""
     language = raw.get("language", "")
-    if not isinstance(language, str) or language not in SUPPORTED_LANGUAGES:
+    if not isinstance(language, str):
+        errors.append("language must be a string")
         language = ""
-    return AppConfig(store_url=store_url.strip(), language=language)
+    elif language and language not in SUPPORTED_LANGUAGES:
+        errors.append(f"unsupported language: {language}")
+        language = ""
+    return ConfigLoadResult(AppConfig(store_url=store_url.strip(), language=language), "; ".join(errors))
+
+
+def load_config(path: str | Path | None = None) -> AppConfig:
+    return load_config_detailed(path).config
+
+
+def _copy_to_unique_backup(config_path: Path) -> Path:
+    backup_path = config_path.with_name(config_path.name + ".bak")
+    index = 1
+    while backup_path.exists():
+        backup_path = config_path.with_name(f"{config_path.name}.bak.{index}")
+        index += 1
+    shutil.copyfile(config_path, backup_path)
+    return backup_path
 
 
 def save_config(config: AppConfig, path: str | Path | None = None) -> None:
     """Persist local configuration while preserving unrelated existing keys."""
     config_path = Path(path) if path is not None else runtime_root() / CONFIG_FILE_NAME
     data: dict[str, object] = {}
+    back_up_existing = False
     if config_path.exists():
         try:
             raw = json.loads(config_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError, RecursionError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
             raw = None
         if isinstance(raw, dict):
             data = raw
+        else:
+            back_up_existing = True
     data["store_url"] = config.store_url
     if config.language:
         data["language"] = config.language
@@ -64,6 +99,8 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
         data.pop("language", None)
     temporary_path = config_path.with_name(config_path.name + ".tmp")
     temporary_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if back_up_existing:
+        _copy_to_unique_backup(config_path)
     temporary_path.replace(config_path)
 
 

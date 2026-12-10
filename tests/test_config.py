@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from moji.config import AppConfig, load_config, payment_button_visible, save_config
+from moji.config import AppConfig, load_config, load_config_detailed, payment_button_visible, save_config
 
 
 def test_payment_button_hidden_when_store_url_empty():
@@ -27,6 +27,29 @@ def test_load_config_missing_malformed_and_valid(tmp_path: Path):
     assert load_config(good).store_url == "https://store.example.com/x"
 
 
+def test_load_config_detailed_reports_malformed_json(tmp_path: Path):
+    path = tmp_path / "bad.json"
+    path.write_text("not json", encoding="utf-8")
+    result = load_config_detailed(path)
+    assert result.config == AppConfig()
+    assert result.error
+
+    invalid_utf8 = tmp_path / "invalid-utf8.json"
+    invalid_utf8.write_bytes(b"\xff")
+    result = load_config_detailed(invalid_utf8)
+    assert result.config == AppConfig()
+    assert result.error
+
+
+def test_load_config_detailed_reports_values_that_cannot_be_used(tmp_path: Path):
+    path = tmp_path / "invalid-values.json"
+    path.write_text('{"store_url":false,"language":"xx"}', encoding="utf-8")
+    result = load_config_detailed(path)
+    assert result.config == AppConfig()
+    assert "store_url must be a string" in result.error
+    assert "unsupported language: xx" in result.error
+
+
 def test_language_round_trips_and_preserves_store_url(tmp_path: Path):
     path = tmp_path / "config.json"
     original = AppConfig(store_url="https://store.example.com/product", language="nb")
@@ -49,6 +72,41 @@ def test_save_config_preserves_unrelated_keys(tmp_path: Path):
     text = path.read_text(encoding="utf-8")
     assert '"custom": true' in text
     assert load_config(path).language == "fil"
+
+
+def test_save_config_backs_up_malformed_existing_file(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b'{"store_url":"https://store.example.com/x","custom":true,'
+    path.write_bytes(original)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert load_config(path) == AppConfig(store_url="https://store.example.com/new", language="en")
+    assert path.with_name("config.json.bak").read_bytes() == original
+
+
+def test_save_config_backs_up_invalid_utf8_existing_file(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b"\xff"
+    path.write_bytes(original)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert load_config(path) == AppConfig(store_url="https://store.example.com/new", language="en")
+    assert path.with_name("config.json.bak").read_bytes() == original
+
+
+def test_save_config_does_not_overwrite_an_existing_backup(tmp_path: Path):
+    path = tmp_path / "config.json"
+    original = b"not json"
+    previous_backup = b"previous backup"
+    path.write_bytes(original)
+    path.with_name("config.json.bak").write_bytes(previous_backup)
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert path.with_name("config.json.bak").read_bytes() == previous_backup
+    assert path.with_name("config.json.bak.1").read_bytes() == original
 
 
 def test_malformed_saved_store_url_is_hidden_instead_of_crashing(tmp_path: Path):

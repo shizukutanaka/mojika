@@ -9,7 +9,7 @@ from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
 
-from .config import AppConfig, load_config, payment_button_visible, save_config
+from .config import AppConfig, load_config_detailed, payment_button_visible, save_config
 from .formats import segments_to_txt
 from .constants import APP_NAME, SUPPORTED_EXTENSIONS
 from .i18n import LANGUAGE_NAMES, Translator, detect_system_language
@@ -49,7 +49,9 @@ class MojiApp(_BaseRoot):
             except Exception:
                 pass
 
-        self.config = load_config()
+        config_result = load_config_detailed()
+        self.config = config_result.config
+        self.config_load_error = config_result.error
         self.translator = Translator(resolve_initial_language(self.config))
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
@@ -65,6 +67,7 @@ class MojiApp(_BaseRoot):
 
         self._build_ui()
         self._apply_language()
+        self._show_config_load_error()
         self._setup_dnd()
 
     def _build_ui(self) -> None:
@@ -161,6 +164,10 @@ class MojiApp(_BaseRoot):
         if not self.worker or not self.worker.is_alive():
             self.status_label.configure(text=t("ready"))
             self.progress_label.configure(text="")
+
+    def _show_config_load_error(self) -> None:
+        if self.config_load_error:
+            self.status_label.configure(text=self.translator.t("error", message=self.config_load_error))
 
     def _on_language_change(self, display_name: str) -> None:
         code = self.language_codes.get(display_name, "en")

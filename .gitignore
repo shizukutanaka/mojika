@@ -12,5 +12,6 @@ samples/*.vtt
 
 # internal work products
 REPORT.md
+eval/last-report.json
 verification-output/
 *.log
