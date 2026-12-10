@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 import webbrowser
 from pathlib import Path
@@ -282,6 +283,12 @@ class MojiApp(_BaseRoot):
             webbrowser.open(self.config.store_url, new=2)
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
     app = MojiApp()
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args:
+        # A media file passed on the command line (e.g. dropped onto the
+        # packaged exe, or "Open with") starts transcription immediately,
+        # through the same validation and error reporting as a chosen file.
+        app.after(0, app._start_file, args[0])
     app.mainloop()
