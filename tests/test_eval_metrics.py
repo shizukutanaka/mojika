@@ -1,0 +1,93 @@
+"""Unit tests for the evaluation metrics in eval/metrics.py.
+
+These tests pin the scoring functions only; they do not load the
+transcription model. The evaluation set itself is run with
+eval/run_eval.py (see eval/README.md).
+"""
+
+import importlib.util
+from pathlib import Path
+
+_SPEC = importlib.util.spec_from_file_location(
+    "eval_metrics", Path(__file__).resolve().parent.parent / "eval" / "metrics.py"
+)
+metrics = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(metrics)
+
+
+def test_normalize_folds_case_punctuation_and_width():
+    assert metrics.normalize("Hello, World!") == "helloworld"
+    assert metrics.normalize("Ｈｅｌｌｏ　ワールド") == "helloわーるど"
+
+
+def test_normalize_folds_katakana_to_hiragana():
+    assert metrics.normalize("リンゴとバナナ") == "りんごとばなな"
+    assert metrics.normalize("文字起こし") == "文字起こし"
+
+
+def test_edit_distance_basics():
+    assert metrics.edit_distance("", "") == 0
+    assert metrics.edit_distance("abc", "abc") == 0
+    assert metrics.edit_distance("abc", "abd") == 1
+    assert metrics.edit_distance("", "abcd") == 4
+    assert metrics.edit_distance("kitten", "sitting") == 3
+
+
+def test_character_error_rate_perfect_and_empty():
+    assert metrics.character_error_rate("Hello world.", "hello world") == 0.0
+    assert metrics.character_error_rate("", "") == 0.0
+    assert metrics.character_error_rate("", "noise") == 1.0
+
+
+def test_character_error_rate_katakana_variant_is_not_an_error():
+    assert metrics.character_error_rate("キーワードはりんごです", "キーワードはリンゴです") == 0.0
+
+
+def test_character_error_rate_partial():
+    cer = metrics.character_error_rate("あいうえお", "あいうえか")
+    assert 0.0 < cer < 0.5
+
+
+def _sentences():
+    return [
+        {"text": "The keyword is apple.", "markers": ["apple"]},
+        {"text": "The keyword is banana.", "markers": ["banana"]},
+        {"text": "The keyword is cherry.", "markers": ["cherry"]},
+    ]
+
+
+def test_boundary_check_all_present_once():
+    result = metrics.check_boundary(
+        _sentences(), "The keyword is apple. The keyword is banana. The keyword is cherry."
+    )
+    assert result["missing"] == []
+    assert result["repeated"] == []
+    assert 0.9 < result["length_ratio"] < 1.1
+
+
+def test_boundary_check_detects_drop():
+    result = metrics.check_boundary(_sentences(), "The keyword is apple. The keyword is cherry.")
+    assert result["missing"] == [1]
+    assert result["repeated"] == []
+
+
+def test_boundary_check_detects_repetition_loop():
+    result = metrics.check_boundary(
+        _sentences(),
+        "The keyword is apple. The keyword is banana. The keyword is banana. "
+        "The keyword is banana. The keyword is cherry.",
+    )
+    assert result["missing"] == []
+    assert result["repeated"] == [1]
+    assert result["length_ratio"] > 1.3
+
+
+def test_boundary_check_marker_variants_and_overlap():
+    sentences = [{"text": "キーワードはぶどうです", "markers": ["ぶどう", "葡萄"]}]
+    assert metrics.check_boundary(sentences, "キーワードはブドウです")["missing"] == []
+    assert metrics.check_boundary(sentences, "キーワードは葡萄です")["missing"] == []
+    # A short variant contained in a longer one must not double count.
+    sentences = [{"text": "marker", "markers": ["art", "marker art"]}]
+    result = metrics.check_boundary(sentences, "marker art")
+    assert result["missing"] == []
+    assert result["repeated"] == []
