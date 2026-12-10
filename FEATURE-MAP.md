@@ -61,7 +61,7 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 | 対応形式表示 | `MojiApp.drop_subtitle` | 文言は `t("drop_subtitle")` |
 | ファイルを開くボタン | `MojiApp.open_button` | 押すと `MojiApp._choose_file` がファイルダイアログを開く |
 | ドロップ処理 | `MojiApp._on_drop` | 先頭の1ファイルだけを受ける |
-| 開始処理 | `MojiApp._start_file` | 検証 → 進捗表示 → ワーカースレッド `MojiApp._run_transcription` |
+| 開始処理 | `MojiApp._start_file` | 検証 → 進捗表示 → ワーカースレッド `MojiApp._run_transcription`。処理中（モデル読み込み中を含む）に来たファイルは捨てず `MojiApp.pending_files` に積み、現在の処理が終わり次第 `MojiApp._begin_transcription` で順に開始する |
 | 進捗ラベル | `MojiApp.progress_label` | 段階名と `t("progress_percent")` を表示 |
 | 進捗バー | `MojiApp.progress` | 0.0〜1.0 |
 | キャンセルボタン | `MojiApp.cancel_button` | 実行中だけ有効。`MojiApp._cancel` が協調キャンセルを立てる |
@@ -77,6 +77,7 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 
 - 成功時の後処理は `MojiApp._on_success`、キャンセル時は
   `MojiApp._on_cancelled`、エラー時は `MojiApp._on_error`。
+  いずれも最後に `MojiApp._start_next_pending` がキューの先頭を開始する。
 - キーボードショートカット: なし（実測: bind の登録はコードに無い）。
 - 文言キーは全95言語で同一キー集合（`moji.i18n.TRANSLATIONS`、英語は22キー）。
 
