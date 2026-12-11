@@ -56,6 +56,7 @@ class MojiApp(_BaseRoot):
         self.translator = Translator(resolve_initial_language(self.config))
         self.cancel_event = threading.Event()
         self.worker: threading.Thread | None = None
+        self.pending_files: list[Path] = []
         self.output_text = ""
         self.language_names = dict(LANGUAGE_NAMES)
         self.language_codes = {value: key for key, value in self.language_names.items()}
@@ -195,8 +196,6 @@ class MojiApp(_BaseRoot):
             self._start_file(filename)
 
     def _start_file(self, filename: str) -> None:
-        if self.worker and self.worker.is_alive():
-            return
         try:
             source = validate_input_file(filename)
         except MediaError as exc:
@@ -207,6 +206,17 @@ class MojiApp(_BaseRoot):
                 messagebox.showerror(APP_NAME, self.translator.t("error", message=key))
             return
 
+        if self.worker and self.worker.is_alive():
+            # A transcription is already running (model loading counts).
+            # Queue the file instead of silently discarding it; it starts
+            # when the current job ends. Validation above still runs first,
+            # so an unusable file gets its error dialog immediately.
+            self.pending_files.append(source)
+            return
+
+        self._begin_transcription(source)
+
+    def _begin_transcription(self, source: Path) -> None:
         self.cancel_event.clear()
         self.output_text = ""
         self.textbox.delete("1.0", "end")
@@ -219,6 +229,12 @@ class MojiApp(_BaseRoot):
 
         self.worker = threading.Thread(target=self._run_transcription, args=(source,), daemon=True)
         self.worker.start()
+
+    def _start_next_pending(self) -> None:
+        # Called from the completion handlers: the previous job has ended
+        # however it ended, so the oldest queued file (if any) starts now.
+        if self.pending_files:
+            self._begin_transcription(self.pending_files.pop(0))
 
     def _run_transcription(self, source: Path) -> None:
         try:
@@ -254,18 +270,21 @@ class MojiApp(_BaseRoot):
         self.success_frame.grid()
         self.status_label.configure(text=self.translator.t("success_title"))
         self.progress_label.configure(text=self.translator.t("progress_percent", percent=100))
+        self._start_next_pending()
 
     def _on_cancelled(self) -> None:
         self.open_button.configure(state="normal")
         self.cancel_button.configure(state="disabled")
         self.status_label.configure(text=self.translator.t("cancelled"))
         self.progress_label.configure(text="")
+        self._start_next_pending()
 
     def _on_error(self, exc: Exception) -> None:
         self.open_button.configure(state="normal")
         self.cancel_button.configure(state="disabled")
         self.status_label.configure(text=self.translator.t("error", message=str(exc)))
         self.progress_label.configure(text="")
+        self._start_next_pending()
 
     def _cancel(self) -> None:
         self.cancel_event.set()
