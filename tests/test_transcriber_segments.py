@@ -1,0 +1,108 @@
+"""Transcriber segment capture: word timings and confidence signals.
+
+Uses a fake engine model so no real model files are needed. The fake
+records the arguments transcribe() was called with, which pins the
+word_timestamps=True switch that the subtitle cue splitting relies on.
+"""
+
+import threading
+from types import SimpleNamespace
+
+import moji.transcriber as transcriber_module
+from moji.transcriber import Transcriber
+
+
+class _FakeModel:
+    def __init__(self, segments):
+        self._segments = segments
+        self.calls = []
+
+    def transcribe(self, path, **kwargs):
+        self.calls.append(kwargs)
+        info = SimpleNamespace(language="en", language_probability=0.98)
+        return iter(self._segments), info
+
+
+def _run(monkeypatch, fake_segments):
+    model = _FakeModel(fake_segments)
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: 30.0)
+    result = transcriber.transcribe("unused.wav")
+    return model, result
+
+
+def test_transcribe_requests_word_timestamps(monkeypatch):
+    model, _ = _run(monkeypatch, [])
+    assert model.calls[0]["word_timestamps"] is True
+    assert model.calls[0]["beam_size"] == 5
+    assert model.calls[0]["vad_filter"] is True
+
+
+def test_transcribe_keeps_words_and_confidence_signals(monkeypatch):
+    fake_segment = SimpleNamespace(
+        start=1.0,
+        end=4.5,
+        text=" Hello there. ",
+        words=[
+            SimpleNamespace(start=1.0, end=2.0, word=" Hello"),
+            SimpleNamespace(start=2.0, end=4.5, word=" there."),
+        ],
+        no_speech_prob=0.03,
+        avg_logprob=-0.25,
+    )
+    _, result = _run(monkeypatch, [fake_segment])
+    (segment,) = result.segments
+    assert (segment.start, segment.end, segment.text) == (1.0, 4.5, "Hello there.")
+    assert [(w.start, w.end, w.word) for w in segment.words] == [
+        (1.0, 2.0, " Hello"),
+        (2.0, 4.5, " there."),
+    ]
+    assert segment.no_speech_prob == 0.03
+    assert segment.avg_logprob == -0.25
+    assert segment.likely_not_speech is False
+
+
+def test_transcribe_flags_likely_hallucinated_segment(monkeypatch):
+    fake_segment = SimpleNamespace(
+        start=0.0,
+        end=6.0,
+        text="Thank you for watching!",
+        words=[],
+        no_speech_prob=0.93,
+        avg_logprob=-1.8,
+    )
+    _, result = _run(monkeypatch, [fake_segment])
+    (segment,) = result.segments
+    assert segment.likely_not_speech is True
+
+
+def test_transcribe_tolerates_missing_confidence_fields(monkeypatch):
+    # Older or partial engine results may not carry the confidence
+    # attributes at all; the segment must still transcribe, unflagged.
+    fake_segment = SimpleNamespace(start=0.0, end=1.0, text="plain")
+    _, result = _run(monkeypatch, [fake_segment])
+    (segment,) = result.segments
+    assert segment.words == ()
+    assert segment.no_speech_prob is None
+    assert segment.avg_logprob is None
+    assert segment.likely_not_speech is False
+
+
+def test_transcribe_skips_words_with_unusable_times(monkeypatch):
+    fake_segment = SimpleNamespace(
+        start=0.0,
+        end=3.0,
+        text="some words",
+        words=[
+            SimpleNamespace(start=float("nan"), end=1.0, word=" bad"),
+            SimpleNamespace(start=1.0, end=2.0, word=" good"),
+            SimpleNamespace(start=None, end=3.0, word=" ugly"),
+        ],
+        no_speech_prob=0.2,
+        avg_logprob=-0.4,
+    )
+    _, result = _run(monkeypatch, [fake_segment])
+    (segment,) = result.segments
+    assert [(w.start, w.end, w.word) for w in segment.words] == [(1.0, 2.0, " good")]

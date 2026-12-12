@@ -92,6 +92,38 @@ def count_marker_occurrences(normalized_hypothesis: str, markers: list[str]) -> 
     return total
 
 
+def summarize_nonspeech(segments: list) -> dict:
+    """Summarize transcription output over audio that contains no speech.
+
+    Used by the nonspeech cases (silence / music fixtures): any text the
+    engine produces there is invented, so the check is not what the text
+    says but whether it is flagged as likely not speech. Segments are
+    duck-typed objects with ``text`` and ``likely_not_speech``
+    attributes. Returns a dict with:
+    - text_segments: number of segments carrying non-empty text
+    - flagged: how many of those are flagged as likely not speech
+    - unflagged_text: the texts presented without a flag (the failures
+      this case exists to catch)
+    """
+    text_segments = 0
+    flagged = 0
+    unflagged_text: list[str] = []
+    for segment in segments:
+        text = str(getattr(segment, "text", "") or "").strip()
+        if not text:
+            continue
+        text_segments += 1
+        if getattr(segment, "likely_not_speech", False):
+            flagged += 1
+        else:
+            unflagged_text.append(text)
+    return {
+        "text_segments": text_segments,
+        "flagged": flagged,
+        "unflagged_text": unflagged_text,
+    }
+
+
 def check_boundary(reference_sentences: list[dict], hypothesis: str) -> dict:
     """Check a long-form transcript for dropped / repeated sentences.
 

@@ -9,6 +9,11 @@ Scoring (same yardstick for every language, see eval/metrics.py):
 * accuracy cases: character error rate (CER) over normalized text.
 * boundary cases: per-sentence keyword checks for drops ("missing") and
   repetitions ("repeated"), plus the output/reference length ratio.
+* nonspeech cases: the fixture contains no speech (silence / music), so
+  any text the engine returns is invented; the check is that every such
+  segment carries the likely-not-speech flag (see
+  TranscriptSegment.likely_not_speech), never that the text is absent —
+  flags are advisory and text is never deleted.
 
 Each case carries regression thresholds in cases.json. The thresholds are
 guards against future regressions, not absolute quality claims: the
@@ -88,6 +93,23 @@ def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
             report["failures"].append(
                 f"length ratio {check['length_ratio']:.2f} exceeds threshold {ratio_max}"
             )
+    elif case["kind"] == "nonspeech":
+        summary = metrics.summarize_nonspeech(result.segments)
+        report["text_segments"] = summary["text_segments"]
+        report["flagged_segments"] = summary["flagged"]
+        report["unflagged_text"] = summary["unflagged_text"]
+        report["flagged_ranges"] = [
+            [round(segment.start, 2), round(segment.end, 2)]
+            for segment in result.segments
+            if segment.text.strip() and segment.likely_not_speech
+        ]
+        unflagged_max = thresholds.get("unflagged_segments_max", 0)
+        if len(summary["unflagged_text"]) > unflagged_max:
+            report["failures"].append(
+                f"{len(summary['unflagged_text'])} unflagged text segment(s) over "
+                f"non-speech audio exceed allowance {unflagged_max}: "
+                f"{summary['unflagged_text']}"
+            )
     else:
         raise ValueError(f"unknown case kind: {case['kind']}")
     if report["report_only"] and report["failures"]:
@@ -121,6 +143,12 @@ def main(argv: list[str] | None = None) -> int:
         detail = ""
         if case["kind"] == "accuracy":
             detail = f"CER={report['cer']:.3f}"
+        elif case["kind"] == "nonspeech":
+            detail = (
+                f"text_segments={report['text_segments']} "
+                f"flagged={report['flagged_segments']} "
+                f"unflagged={len(report['unflagged_text'])}"
+            )
         else:
             detail = (
                 f"missing={report['missing']} repeated={report['repeated']} "

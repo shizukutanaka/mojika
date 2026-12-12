@@ -10,6 +10,21 @@ DEFAULT_MODEL_REPO = "Systran/faster-whisper-small"
 CLOUD_RATE_USD_PER_MINUTE = 0.25  # Rev per-minute benchmark from the product spec.
 USD_JPY_RATE = 150.0  # Fixed display conversion rate; update before release if needed.
 
+# Segment confidence flags. Whisper is known to invent plausible text over
+# silence or music ("hallucination"); the engine reports two confidence
+# signals per segment, and a segment at or beyond either bound is flagged
+# as likely not speech. The bounds are the ones Whisper's own reference
+# decoding uses (no_speech_threshold / logprob_threshold). Flags are
+# advisory only: flagged text is never removed from any output.
+NO_SPEECH_PROB_THRESHOLD = 0.6
+AVG_LOGPROB_THRESHOLD = -1.0
+
+# Subtitle cue splitting, applied when word timestamps are available: a
+# cue is closed at a word boundary once it would exceed either limit
+# (roughly two 42-character lines, a common subtitle readability guide).
+SUBTITLE_MAX_CUE_SECONDS = 7.0
+SUBTITLE_MAX_CUE_CHARS = 84
+
 CONFIG_FILE_NAME = "moji_config.json"
 DEFAULT_LANGUAGE = "en"
 SUPPORTED_LANGUAGES = (

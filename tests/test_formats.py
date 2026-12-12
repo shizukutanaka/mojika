@@ -1,6 +1,15 @@
 import pytest
 
-from moji.formats import TranscriptSegment, segments_to_srt, segments_to_txt, segments_to_vtt, timestamp_srt, timestamp_vtt
+from moji.formats import (
+    TranscriptSegment,
+    WordTiming,
+    segments_to_srt,
+    segments_to_txt,
+    segments_to_vtt,
+    split_segment_cues,
+    timestamp_srt,
+    timestamp_vtt,
+)
 
 
 def sample_segments():
@@ -131,3 +140,134 @@ def test_subtitles_skip_overflow_timestamps_without_crashing():
     srt = segments_to_srt(segments)
     assert "overflowing end" not in srt
     assert "valid" in srt
+
+
+def _words(count, start=0.0, step=1.0, template=" w{}"):
+    return tuple(
+        WordTiming(start + i * step, start + (i + 1) * step, template.format(i))
+        for i in range(count)
+    )
+
+
+def test_confidence_flag_thresholds():
+    def seg(**kwargs):
+        return TranscriptSegment(0.0, 1.0, "text", **kwargs)
+
+    assert seg().likely_not_speech is False
+    assert seg(no_speech_prob=0.6).likely_not_speech is True
+    assert seg(no_speech_prob=0.59).likely_not_speech is False
+    assert seg(avg_logprob=-1.0).likely_not_speech is True
+    assert seg(avg_logprob=-0.99).likely_not_speech is False
+    # Either signal alone is enough; a good value on one does not clear
+    # a bad value on the other.
+    assert seg(no_speech_prob=0.9, avg_logprob=-0.2).likely_not_speech is True
+    assert seg(no_speech_prob=0.1, avg_logprob=-1.4).likely_not_speech is True
+    assert seg(no_speech_prob=0.1, avg_logprob=-0.2).likely_not_speech is False
+
+
+def test_flagged_segment_text_is_kept_in_every_output():
+    segments = [TranscriptSegment(0.0, 2.0, "invented over silence", no_speech_prob=0.95)]
+    assert "invented over silence" in segments_to_txt(segments)
+    assert "invented over silence" in segments_to_srt(segments)
+    assert "invented over silence" in segments_to_vtt(segments)
+
+
+def test_vtt_note_lists_flagged_ranges_and_srt_stays_plain():
+    segments = [
+        TranscriptSegment(0.0, 2.0, "real speech", no_speech_prob=0.05, avg_logprob=-0.3),
+        TranscriptSegment(12.0, 15.5, "invented over music", no_speech_prob=0.9),
+    ]
+    vtt = segments_to_vtt(segments)
+    assert "NOTE" in vtt
+    assert "00:00:12.000-00:00:15.500" in vtt
+    assert "00:00:00.000-00:00:02.000" not in vtt
+    assert "invented over music" in vtt
+    srt = segments_to_srt(segments)
+    assert "NOTE" not in srt
+    assert "invented over music" in srt
+    # The plain-text output is verbatim: no flag markers are woven in.
+    assert segments_to_txt(segments) == "real speech\ninvented over music\n"
+
+
+def test_no_note_when_nothing_is_flagged():
+    assert "NOTE" not in segments_to_vtt(sample_segments())
+
+
+def test_srt_splits_long_segment_on_word_boundaries():
+    segment = TranscriptSegment(0.0, 20.0, "ignored segment text", words=_words(20))
+    srt = segments_to_srt([segment])
+    blocks = srt.strip().split("\n\n")
+    # 20 one-second words with a 7-second cap: cues of 7, 7 and 6 words.
+    assert len(blocks) == 3
+    assert blocks[0].startswith("1\n00:00:00,000 --> 00:00:07,000\nw0 w1 w2 w3 w4 w5 w6")
+    assert blocks[1].startswith("2\n00:00:07,000 --> 00:00:14,000")
+    assert blocks[2].startswith("3\n00:00:14,000 --> 00:00:20,000")
+    assert "ignored segment text" not in srt
+
+
+def test_vtt_splits_long_segment_on_word_boundaries():
+    segment = TranscriptSegment(0.0, 20.0, "ignored", words=_words(20))
+    vtt = segments_to_vtt([segment])
+    assert vtt.count("-->") == 3
+    assert "00:00:07.000 --> 00:00:14.000" in vtt
+
+
+def test_cue_split_respects_character_limit():
+    words = tuple(WordTiming(i * 0.1, (i + 1) * 0.1, " abcdefghij") for i in range(30))
+    segment = TranscriptSegment(0.0, 3.0, "ignored", words=words)
+    cues = split_segment_cues(segment)
+    assert len(cues) > 1
+    assert all(len(cue.text) <= 84 for cue in cues)
+    assert "".join(cue.text for cue in cues).replace(" ", "") == "abcdefghij" * 30
+
+
+def test_cue_split_falls_back_to_segment_without_words():
+    segment = TranscriptSegment(0.0, 30.0, "a very long segment without word timings")
+    assert split_segment_cues(segment) == [segment]
+    srt = segments_to_srt([segment])
+    assert srt.count("-->") == 1
+    assert "a very long segment without word timings" in srt
+
+
+def test_cue_split_falls_back_when_word_times_are_unusable():
+    segment = TranscriptSegment(
+        0.0,
+        5.0,
+        "kept whole",
+        words=(WordTiming(float("nan"), float("inf"), " junk"), WordTiming(2.0, 1.0, "")),
+    )
+    assert split_segment_cues(segment) == [segment]
+
+
+def test_cue_split_never_loses_text_to_unusable_word_ranges():
+    # Every word has a zero-width range, so no split cue is usable on its
+    # own; the splitter must fall back rather than emit cues the
+    # renderers would skip.
+    words = tuple(WordTiming(1.0, 1.0, f" w{i}") for i in range(10))
+    segment = TranscriptSegment(0.0, 9.0, "segment text", words=words)
+    cues = split_segment_cues(segment)
+    assert cues == [segment]
+    assert "segment text" in segments_to_srt([segment])
+
+
+def test_cue_split_merges_zero_width_words_into_neighbouring_cue():
+    words = (
+        WordTiming(0.0, 3.0, " start"),
+        WordTiming(3.0, 3.0, " stuck"),
+        WordTiming(3.0, 6.0, " end"),
+    )
+    segment = TranscriptSegment(0.0, 6.0, "ignored", words=words)
+    cues = split_segment_cues(segment)
+    assert len(cues) == 1
+    assert cues[0].text == "start stuck end"
+    assert (cues[0].start, cues[0].end) == (0.0, 6.0)
+
+
+def test_split_cues_inherit_confidence_flag():
+    segment = TranscriptSegment(0.0, 20.0, "ignored", words=_words(20), avg_logprob=-1.5)
+    cues = split_segment_cues(segment)
+    assert len(cues) == 3
+    assert all(cue.likely_not_speech for cue in cues)
+    vtt = segments_to_vtt([segment])
+    assert vtt.count("NOTE") == 1
+    assert "00:00:00.000-00:00:07.000" in vtt
