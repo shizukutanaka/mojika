@@ -82,6 +82,29 @@ def test_boundary_check_detects_repetition_loop():
     assert result["length_ratio"] > 1.3
 
 
+def test_summarize_nonspeech_counts_flagged_and_unflagged():
+    from types import SimpleNamespace
+
+    segments = [
+        SimpleNamespace(text="invented over music", likely_not_speech=True),
+        SimpleNamespace(text="  ", likely_not_speech=False),
+        SimpleNamespace(text="presented as real", likely_not_speech=False),
+        SimpleNamespace(text="", likely_not_speech=True),
+    ]
+    result = metrics.summarize_nonspeech(segments)
+    assert result["text_segments"] == 2
+    assert result["flagged"] == 1
+    assert result["unflagged_text"] == ["presented as real"]
+
+
+def test_summarize_nonspeech_empty_output_is_clean():
+    assert metrics.summarize_nonspeech([]) == {
+        "text_segments": 0,
+        "flagged": 0,
+        "unflagged_text": [],
+    }
+
+
 def test_boundary_check_marker_variants_and_overlap():
     sentences = [{"text": "キーワードはぶどうです", "markers": ["ぶどう", "葡萄"]}]
     assert metrics.check_boundary(sentences, "キーワードはブドウです")["missing"] == []

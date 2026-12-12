@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .constants import MODEL_COMPUTE_TYPE
-from .formats import TranscriptSegment
+from .formats import TranscriptSegment, WordTiming
 from .media import probe_duration
 from .paths import executable_dir, runtime_root
 
@@ -56,6 +56,33 @@ class TranscriptionCancelled(Exception):
     """Raised when the user cancels transcription."""
 
 
+def _optional_float(value: object) -> float | None:
+    """Best-effort float for engine-reported confidence values.
+
+    Missing or non-finite values become None so the flag logic can tell
+    "not reported" apart from a real measurement.
+    """
+    if value is None:
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return number if number == number and abs(number) != float("inf") else None
+
+
+def _word_timings(segment: object) -> tuple[WordTiming, ...]:
+    """Word timings from an engine segment, skipping unusable entries."""
+    words: list[WordTiming] = []
+    for word in getattr(segment, "words", None) or []:
+        start = _optional_float(getattr(word, "start", None))
+        end = _optional_float(getattr(word, "end", None))
+        if start is None or end is None:
+            continue
+        words.append(WordTiming(start=start, end=end, word=str(getattr(word, "word", ""))))
+    return tuple(words)
+
+
 @dataclass(frozen=True)
 class TranscriptionResult:
     segments: list[TranscriptSegment]
@@ -101,7 +128,12 @@ class Transcriber:
             str(wav_path),
             beam_size=5,
             vad_filter=True,
-            word_timestamps=False,
+            # Word timings let the subtitle renderers split long segments
+            # into readable cues on word boundaries; the segments also
+            # keep the engine's per-segment confidence signals
+            # (no_speech_prob / avg_logprob) so likely hallucinated
+            # passages can be flagged instead of silently trusted.
+            word_timestamps=True,
         )
         segments: list[TranscriptSegment] = []
         for segment in segments_iter:
@@ -112,6 +144,9 @@ class Transcriber:
                     start=float(segment.start),
                     end=float(segment.end),
                     text=str(segment.text).strip(),
+                    words=_word_timings(segment),
+                    no_speech_prob=_optional_float(getattr(segment, "no_speech_prob", None)),
+                    avg_logprob=_optional_float(getattr(segment, "avg_logprob", None)),
                 )
             )
             if progress_callback and duration and duration > 0:

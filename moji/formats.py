@@ -7,12 +7,45 @@ from dataclasses import dataclass
 from html import escape
 from typing import Iterable
 
+from .constants import (
+    AVG_LOGPROB_THRESHOLD,
+    NO_SPEECH_PROB_THRESHOLD,
+    SUBTITLE_MAX_CUE_CHARS,
+    SUBTITLE_MAX_CUE_SECONDS,
+)
+
+
+@dataclass(frozen=True)
+class WordTiming:
+    """One word with its time range, as reported by the engine."""
+
+    start: float
+    end: float
+    word: str
+
 
 @dataclass(frozen=True)
 class TranscriptSegment:
     start: float
     end: float
     text: str
+    words: tuple[WordTiming, ...] = ()
+    no_speech_prob: float | None = None
+    avg_logprob: float | None = None
+
+    @property
+    def likely_not_speech(self) -> bool:
+        """True when the engine's confidence signals mark this segment as
+        likely not speech (silence, music or noise that Whisper filled
+        with invented text). Advisory only: the text is kept in every
+        output; the flag exists so callers can tell the user which parts
+        to distrust. Segments without confidence data are never flagged.
+        """
+        if self.no_speech_prob is not None and self.no_speech_prob >= NO_SPEECH_PROB_THRESHOLD:
+            return True
+        if self.avg_logprob is not None and self.avg_logprob <= AVG_LOGPROB_THRESHOLD:
+            return True
+        return False
 
 
 def _milliseconds(seconds: float) -> int:
@@ -50,6 +83,112 @@ def _is_valid_cue(segment: TranscriptSegment) -> bool:
         return False
 
 
+def _usable_words(segment: TranscriptSegment) -> list[WordTiming]:
+    """The segment's word timings that can anchor a subtitle cue.
+
+    Words with non-finite times or no visible text are dropped; the words
+    keep their text even when their own range is degenerate, because the
+    cue built around them takes its range from its usable neighbours.
+    """
+    words: list[WordTiming] = []
+    for word in segment.words:
+        try:
+            start = float(word.start)
+            end = float(word.end)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if not (math.isfinite(start) and math.isfinite(end)):
+            continue
+        text = str(word.word)
+        if not text.strip():
+            continue
+        words.append(WordTiming(start=start, end=end, word=text))
+    return words
+
+
+def _cue_from_words(segment: TranscriptSegment, words: list[WordTiming]) -> TranscriptSegment:
+    text = "".join(word.word for word in words).strip()
+    return TranscriptSegment(
+        start=min(word.start for word in words),
+        end=max(word.end for word in words),
+        text=text,
+        words=tuple(words),
+        no_speech_prob=segment.no_speech_prob,
+        avg_logprob=segment.avg_logprob,
+    )
+
+
+def _merge_cues(first: TranscriptSegment, second: TranscriptSegment) -> TranscriptSegment:
+    if first.words and second.words:
+        return _cue_from_words(first, list(first.words) + list(second.words))
+    return TranscriptSegment(
+        start=min(first.start, second.start),
+        end=max(first.end, second.end),
+        text=first.text + second.text,
+        no_speech_prob=first.no_speech_prob,
+        avg_logprob=first.avg_logprob,
+    )
+
+
+def split_segment_cues(
+    segment: TranscriptSegment,
+    max_seconds: float = SUBTITLE_MAX_CUE_SECONDS,
+    max_chars: int = SUBTITLE_MAX_CUE_CHARS,
+) -> list[TranscriptSegment]:
+    """Split one segment into subtitle cues on word boundaries.
+
+    A cue is closed before the word that would push it past the duration
+    or character limit (a single word longer than a limit forms its own
+    cue). When the segment carries no usable word timings the segment
+    itself is returned unchanged, so subtitle output degrades to the
+    historical segment-per-cue behaviour. No cue text is ever dropped:
+    a cue whose time range is unusable is merged into a neighbour
+    instead of being left for the renderers to skip.
+    """
+    words = _usable_words(segment)
+    if not words:
+        return [segment]
+    groups: list[list[WordTiming]] = []
+    current: list[WordTiming] = []
+    current_chars = 0
+    for word in words:
+        if current:
+            start = min(w.start for w in current)
+            end = max(max(w.end for w in current), word.end)
+            if end - start > max_seconds or current_chars + len(word.word) > max_chars:
+                groups.append(current)
+                current = []
+                current_chars = 0
+        current.append(word)
+        current_chars += len(word.word)
+    if current:
+        groups.append(current)
+    cues = [_cue_from_words(segment, group) for group in groups]
+    repaired: list[TranscriptSegment] = []
+    pending: TranscriptSegment | None = None
+    for cue in cues:
+        if pending is not None:
+            cue = _merge_cues(pending, cue)
+            pending = None
+        if _is_valid_cue(cue):
+            repaired.append(cue)
+        else:
+            pending = cue
+    if pending is not None:
+        if repaired:
+            repaired[-1] = _merge_cues(repaired[-1], pending)
+        else:
+            return [segment]
+    return repaired or [segment]
+
+
+def _expand_cues(segments: Iterable[TranscriptSegment]) -> list[TranscriptSegment]:
+    cues: list[TranscriptSegment] = []
+    for segment in segments:
+        cues.extend(split_segment_cues(segment))
+    return cues
+
+
 def segments_to_txt(segments: Iterable[TranscriptSegment]) -> str:
     lines = [segment.text.strip() for segment in segments if segment.text.strip()]
     return "\n".join(lines) + ("\n" if lines else "")
@@ -58,24 +197,50 @@ def segments_to_txt(segments: Iterable[TranscriptSegment]) -> str:
 def segments_to_srt(segments: Iterable[TranscriptSegment]) -> str:
     blocks = []
     index = 0
-    for segment in segments:
-        text = segment.text.strip()
-        if not text or not _is_valid_cue(segment):
+    for cue in _expand_cues(segments):
+        text = cue.text.strip()
+        if not text or not _is_valid_cue(cue):
             continue
         index += 1
         blocks.append(
             f"{index}\n"
-            f"{timestamp_srt(segment.start)} --> {timestamp_srt(segment.end)}\n"
+            f"{timestamp_srt(cue.start)} --> {timestamp_srt(cue.end)}\n"
             f"{text}"
         )
     return "\n\n".join(blocks) + ("\n" if blocks else "")
 
 
+def _vtt_flag_note(flagged: list[TranscriptSegment]) -> str:
+    """A WebVTT comment block naming the flagged cue ranges.
+
+    NOTE blocks are part of the WebVTT format and are ignored by
+    players, so this surfaces the "likely not speech" flag inside the
+    subtitle file without changing any cue. (SRT has no comment form,
+    and the plain-text output stays verbatim, so neither carries the
+    flag; it always remains available on the segment data itself.)
+    """
+    shown = flagged[:20]
+    ranges = ", ".join(f"{timestamp_vtt(cue.start)}-{timestamp_vtt(cue.end)}" for cue in shown)
+    suffix = f" and {len(flagged) - len(shown)} more" if len(flagged) > len(shown) else ""
+    return (
+        "NOTE\n"
+        "Cues flagged as likely not speech (engine confidence below threshold; "
+        f"text kept, verify before trusting): {ranges}{suffix}"
+    )
+
+
 def segments_to_vtt(segments: Iterable[TranscriptSegment]) -> str:
     cues = []
-    for segment in segments:
-        text = segment.text.strip()
-        if not text or not _is_valid_cue(segment):
+    flagged: list[TranscriptSegment] = []
+    for cue in _expand_cues(segments):
+        text = cue.text.strip()
+        if not text or not _is_valid_cue(cue):
             continue
-        cues.append(f"{timestamp_vtt(segment.start)} --> {timestamp_vtt(segment.end)}\n{escape(text, quote=False)}")
-    return "WEBVTT\n\n" + ("\n\n".join(cues) + "\n" if cues else "")
+        cues.append(f"{timestamp_vtt(cue.start)} --> {timestamp_vtt(cue.end)}\n{escape(text, quote=False)}")
+        if cue.likely_not_speech:
+            flagged.append(cue)
+    parts = []
+    if flagged and cues:
+        parts.append(_vtt_flag_note(flagged))
+    parts.extend(cues)
+    return "WEBVTT\n\n" + ("\n\n".join(parts) + "\n" if parts else "")

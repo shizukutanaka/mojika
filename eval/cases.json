@@ -22,6 +22,30 @@
       }
     },
     {
+      "duration_seconds": 20,
+      "fixture": "fixtures/en-silence.wav",
+      "id": "en-silence",
+      "kind": "nonspeech",
+      "language": "en",
+      "sentences": [],
+      "synth": "silence",
+      "thresholds": {
+        "unflagged_segments_max": 0
+      }
+    },
+    {
+      "duration_seconds": 24,
+      "fixture": "fixtures/en-music.wav",
+      "id": "en-music",
+      "kind": "nonspeech",
+      "language": "en",
+      "sentences": [],
+      "synth": "tones",
+      "thresholds": {
+        "unflagged_segments_max": 0
+      }
+    },
+    {
       "fixture": "fixtures/ja-accuracy.wav",
       "id": "ja-accuracy",
       "kind": "accuracy",
@@ -94,7 +118,8 @@
         },
         {
           "markers": [
-            "harbor"
+            "harbor",
+            "harbour"
           ],
           "text": "This is marker sentence eight. The keyword is harbor."
         },
@@ -234,6 +259,6 @@
       "report_only_reason": "espeak-ng ships Japanese only as mbrola voices; without mbrola data the synthesis is unintelligible to the engine (measured 2026-12-10: language detection missed on ja-accuracy, CER 1.72; ja-boundary recovered only the last two sentences). The numbers are recorded, but no pass/fail is meaningful until a real Japanese voice fixture exists. See eval/README.md."
     }
   ],
-  "notes": "Evaluation cases for Mojika. 'text' is the reference transcript used for scoring. 'tts_text' is what the speech synthesizer is fed when it differs from the reference orthography (Japanese: espeak-ng is fed the kana reading so the phonemes are correct). 'markers' lists surface variants of the per-sentence keyword used by the boundary checks; matching is done after normalization (katakana is folded to hiragana), so kana variants collapse.",
+  "notes": "Evaluation cases for Mojika. 'text' is the reference transcript used for scoring. 'tts_text' is what the speech synthesizer is fed when it differs from the reference orthography (Japanese: espeak-ng is fed the kana reading so the phonemes are correct). 'markers' lists surface variants of the per-sentence keyword used by the boundary checks; matching is done after normalization (katakana is folded to hiragana), so kana variants collapse. 'nonspeech' cases contain no speech at all (pure silence / pure tones): any text produced for them is invented by the engine, so the threshold is on segments presented WITHOUT the likely-not-speech flag, not on the text itself. The nonspeech fixtures are language-neutral; they are filed under 'en' because the flag thresholds are verified in the English evaluation environment, and Japanese flag behaviour stays report-only like the other Japanese cases (the flags themselves are advisory in every language and never remove text).",
   "version": 1
 }

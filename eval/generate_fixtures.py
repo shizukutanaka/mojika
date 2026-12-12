@@ -19,6 +19,11 @@ so sentence timing in the fixture is deterministic. All fixtures are
 16 kHz mono WAV, the format the transcription engine consumes after the
 app's conversion step.
 
+The nonspeech cases need no synthesizer at all: their fixtures are pure
+silence ("silence") or a sequence of pure musical tones ("tones"),
+generated sample-by-sample with the standard library so the audio is
+exactly reproducible.
+
 Requirements: ffmpeg on PATH; espeak-ng on PATH for the Japanese cases
 (the generated WAV files are committed, so running the evaluation itself
 does not need either tool).
@@ -30,10 +35,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -98,7 +106,57 @@ def _silence(out_path: Path) -> None:
     )
 
 
+def _write_wav(path: Path, samples: list[float]) -> None:
+    frames = b"".join(
+        struct.pack("<h", max(-32767, min(32767, int(round(sample * 32767)))))
+        for sample in samples
+    )
+    with wave.open(str(path), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes(frames)
+
+
+def _synthesize_silence(case: dict, out_path: Path) -> None:
+    duration = float(case.get("duration_seconds", 20))
+    _write_wav(out_path, [0.0] * int(duration * SAMPLE_RATE))
+
+
+def _synthesize_tones(case: dict, out_path: Path) -> None:
+    """A slow sequence of pure musical notes (sine + harmonics).
+
+    Music-like audio with no speech at all: the classic input on which
+    Whisper invents lyrics. Each note fades in and out so the fixture
+    has clear note boundaries, like a simple synthesized melody.
+    """
+    duration = float(case.get("duration_seconds", 24))
+    melody = [261.63, 329.63, 392.00, 523.25, 392.00, 329.63]  # C4 E4 G4 C5 G4 E4
+    note_seconds = 2.0
+    total = int(duration * SAMPLE_RATE)
+    samples = [0.0] * total
+    for index in range(total):
+        t = index / SAMPLE_RATE
+        note = melody[int(t // note_seconds) % len(melody)]
+        local = t % note_seconds
+        envelope = min(1.0, local / 0.05, (note_seconds - local) / 0.05)
+        value = sum(
+            math.sin(2 * math.pi * note * harmonic * t) / harmonic
+            for harmonic in (1, 2, 3)
+        )
+        samples[index] = 0.25 * envelope * value
+    _write_wav(out_path, samples)
+
+
 def build_fixture(case: dict, work_dir: Path) -> Path:
+    if case["synth"] in ("silence", "tones"):
+        fixture_path = EVAL_DIR / case["fixture"]
+        fixture_path.parent.mkdir(parents=True, exist_ok=True)
+        if case["synth"] == "silence":
+            _synthesize_silence(case, fixture_path)
+        else:
+            _synthesize_tones(case, fixture_path)
+        return fixture_path
     parts: list[Path] = []
     gap_path = work_dir / "gap.wav"
     _silence(gap_path)
@@ -140,11 +198,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", nargs="*", default=None, help="case ids to generate (default: all)")
     args = parser.parse_args(argv)
 
-    if shutil.which("ffmpeg") is None:
-        print("error: ffmpeg not found on PATH", file=sys.stderr)
-        return 1
     cases = json.loads((EVAL_DIR / "cases.json").read_text(encoding="utf-8"))["cases"]
     selected = [c for c in cases if args.only is None or c["id"] in args.only]
+    if any(c["synth"] in ("flite", "espeak-ng") for c in selected) and shutil.which("ffmpeg") is None:
+        print("error: ffmpeg not found on PATH", file=sys.stderr)
+        return 1
     if any(c["synth"] == "espeak-ng" for c in selected) and shutil.which("espeak-ng") is None:
         print("error: espeak-ng not found on PATH (needed for Japanese cases)", file=sys.stderr)
         return 1

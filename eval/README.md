@@ -19,6 +19,8 @@ Defined in `cases.json`:
 | ja-accuracy | accuracy | ja | Same yardstick as en-accuracy (report-only, see below) |
 | en-boundary | boundary | en | 12 keyword sentences over ~49 s (crosses Whisper's internal ~30 s window): no dropped sentences, no repeated sentences, sane output length |
 | ja-boundary | boundary | ja | Same design as en-boundary over ~68 s (report-only, see below) |
+| en-silence | nonspeech | en | 20 s of pure silence: any text produced is invented, so every text segment must carry the likely-not-speech flag |
+| en-music | nonspeech | en | 24 s of pure musical tones: same check as en-silence (music is the classic hallucination trigger) |
 
 Mojika hands the whole file to faster-whisper in one call, so the "chunk
 boundaries" these cases guard are Whisper's internal windowing boundaries:
@@ -35,6 +37,17 @@ Implemented in `metrics.py` (unit-tested by `tests/test_eval_metrics.py`):
   ("marker"): never appearing = suspected drop, appearing more than once
   = suspected repetition, plus the output/reference length ratio as a
   loop-inflation guard.
+* Nonspeech cases contain no speech at all, so there is no reference
+  text to score against. The check is on the flag, not the text: every
+  segment the engine returns must be flagged `likely_not_speech`
+  (no_speech_prob ≥ 0.6 or avg_logprob ≤ −1.0 — the bounds Whisper's own
+  reference decoding uses). Flagged text is kept, never deleted; the
+  failure being guarded is invented text presented *without* the flag.
+  The fixtures are language-neutral (silence / pure tones) and are filed
+  under English because that is the environment the thresholds are
+  verified in; Japanese flag behaviour stays report-only, like the
+  other Japanese cases, and the flags themselves are advisory in every
+  language.
 * Thresholds live in `cases.json`. They are regression guards set from the
   measured baseline, not quality claims.
 
@@ -52,20 +65,37 @@ once for all cases.
 
 Fixtures are committed WAV files (16 kHz mono). Regenerating them needs
 ffmpeg (English, via the `flite` filter — the same style as
-`samples/sample-speech.wav`) and espeak-ng (Japanese):
+`samples/sample-speech.wav`) and espeak-ng (Japanese). The nonspeech
+fixtures (silence / tones) are generated with the Python standard
+library only and need neither:
 
 ```bash
 .venv/bin/python eval/generate_fixtures.py
 ```
 
-## Latest measured results (2026-12-10, this repository's environment)
+## Latest measured results (2026-12-12, this repository's environment)
+
+Measured with word timestamps and per-segment confidence capture enabled
+(the settings the cue-splitting and hallucination-flag features ship
+with):
 
 | case | result | detail |
 |---|---|---|
-| en-accuracy | PASS | CER 0.037, detected en (p=1.00) |
+| en-accuracy | PASS | CER 0.037, detected en (p=1.00) — unchanged from the 2026-12-10 baseline |
 | en-boundary | PASS | missing=[], repeated=[], length ratio 0.93, detected en (p=0.99) |
-| ja-accuracy | report-only | CER 1.72–2.37 across two runs, language detected as "la" (p=0.25); hypothesis was a hallucinated symbol loop whose length varies between runs |
-| ja-boundary | report-only | 10–11 of 12 markers missing, length ratio 0.11–0.24 across two runs; only fragments of the last few sentences were recovered |
+| en-silence | PASS | 0 text segments over 20 s of silence |
+| en-music | PASS | 1 invented segment ("Oh", 0.0–0.28 s) over 24 s of tones, and it was flagged likely-not-speech, so unflagged = 0 |
+| ja-accuracy | report-only | CER 2.28–2.65 across two runs, language detected as "la" (p=0.25); hypothesis was a hallucinated symbol loop whose length varies between runs |
+| ja-boundary | report-only | 10 of 12 markers missing, length ratio 0.11; only fragments of the last few sentences were recovered |
+
+One en-boundary run in this session reported missing=[7] (the "harbor"
+sentence). The sentence was not dropped: the engine had spelled the
+keyword "Harbour" and written the number out ("Eight"), and the marker
+list only carried the US spelling. "harbour" was added as a surface
+variant of the marker — the same convention the Japanese cases use for
+kana/kanji variants — and re-checking that run's hypothesis offline
+gives missing=[], repeated=[], length ratio 0.96. A sentence that is
+actually dropped still fails, because neither spelling appears.
 
 The English boundary case — the regression this set was built to guard —
 shows no repetition and no drop across the window boundary with the
