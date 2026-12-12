@@ -10,23 +10,45 @@ from pathlib import Path
 from .constants import MODEL_COMPUTE_TYPE
 from .formats import TranscriptSegment
 from .media import probe_duration
-from .paths import runtime_root
+from .paths import executable_dir, runtime_root
+
+MODEL_DIR_NAME = "faster-whisper-small"
 
 
 class ModelNotFoundError(RuntimeError):
     """Raised when the bundled/local faster-whisper model is unavailable."""
 
 
+def model_candidates() -> list[Path]:
+    """Places the transcription model is looked for, in priority order.
+
+    The packaged app ships without the model; the user places the model
+    package's ``models`` folder next to the executable, so that location
+    is searched explicitly instead of relying on the bundle root or the
+    working directory happening to coincide with it.
+    """
+    candidates = [runtime_root() / "models" / MODEL_DIR_NAME]
+    exe_dir = executable_dir()
+    if exe_dir is not None:
+        beside_exe = exe_dir / "models" / MODEL_DIR_NAME
+        if beside_exe not in candidates:
+            candidates.append(beside_exe)
+    cwd_candidate = Path.cwd() / "models" / MODEL_DIR_NAME
+    if cwd_candidate not in candidates:
+        candidates.append(cwd_candidate)
+    return candidates
+
+
 def default_model_path() -> Path:
-    candidates = [
-        runtime_root() / "models" / "faster-whisper-small",
-        Path.cwd() / "models" / "faster-whisper-small",
-    ]
+    candidates = model_candidates()
     for candidate in candidates:
         if (candidate / "model.bin").is_file():
             return candidate
+    expected = candidates[1] if len(candidates) > 1 and executable_dir() is not None else candidates[0]
     raise ModelNotFoundError(
-        "faster-whisper small model not found; download it before packaging as documented in README"
+        "The transcription model is not installed. Place the 'models' folder "
+        "from the Mojika model package next to the app — the model is expected at: "
+        f"{expected}"
     )
 
 

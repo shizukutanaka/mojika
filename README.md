@@ -72,6 +72,8 @@ The app does not download the model at runtime. Download the faster-whisper smal
 
 Inference uses `compute_type="int8"` in `moji/transcriber.py`. Before packaging, remove Hugging Face cache metadata inside the model directory if present (`.cache`), leaving files such as `model.bin`, `config.json`, tokenizer, and vocabulary files.
 
+The model ships as a separate download from the app (see the build procedure below), so app updates do not force users to re-download it. For packaging, the downloaded float16 weights are converted to int8 storage with `scripts/quantize_model.py` (the build script runs it automatically), which roughly halves the model size; the runtime configuration and tokenizer files are carried over unchanged. Users place the model package's `models` folder next to the app executable; if no model is found, the app says where it is expected instead of failing silently.
+
 ### Windows onedir build procedure
 
 PyInstaller does not cross-compile Windows executables from Linux. Run these steps on Windows.
@@ -100,15 +102,18 @@ PyInstaller does not cross-compile Windows executables from Linux. Run these ste
      --collect-all customtkinter `
      --collect-all tkinterdnd2 `
      --collect-all faster_whisper `
-     --add-data "models/faster-whisper-small;models/faster-whisper-small" `
      --add-data "moji_config.json;." `
      --add-binary "bin/ffmpeg.exe;bin" `
      --add-binary "bin/ffprobe.exe;bin" `
      run_moji.py
    ```
 
-7. Test `dist\Mojika\Mojika.exe` with a short file first, then one long file.
-8. Zip the complete `dist\Mojika` folder for distribution. Do not distribute only the exe; the folder contains required libraries, model, ffmpeg, and configuration.
+   The model is not bundled into the app folder. `scripts/build-windows.bat` performs this whole procedure and additionally converts and packages the model; prefer it over running these steps by hand.
+
+7. Test `dist\Mojika\Mojika.exe` with a short file first, then one long file. For the test, place the converted model's `models` folder next to the exe (see step 8).
+8. Distribute two zips:
+   - `Mojika-Windows.zip` — the complete `dist\Mojika` folder (libraries, ffmpeg, configuration; no model). Do not distribute only the exe.
+   - `Mojika-Model.zip` — a `models` folder holding the int8-converted `faster-whisper-small` directory, produced by `scripts\quantize_model.py` from the downloaded model. Users unzip it into the Mojika folder so that `models` sits next to `Mojika.exe`, and only need it again when the model itself changes.
 
 Expected size depends on the exact dependency and ffmpeg builds. Check the final folder size before release; the product target is under 1 GB.
 
@@ -176,10 +181,10 @@ CLI 実走確認:
 .venv/bin/hf download Systran/faster-whisper-small --local-dir models/faster-whisper-small
 ```
 
-Windows では `.venv\Scripts\hf.exe` を使います。アプリは実行時にモデルをダウンロードしません。パッケージ前にモデルフォルダ内の `.cache` があれば除き、`model.bin`・`config.json`・tokenizer 等を同梱してください。
+Windows では `.venv\Scripts\hf.exe` を使います。アプリは実行時にモデルをダウンロードしません。モデルは本体とは別に配布します: パッケージ時に `scripts/quantize_model.py` で int8 保存形式へ変換し（ビルドスクリプトが自動実行）、`models` フォルダとして単体の ZIP にします。利用者はその `models` フォルダをアプリの隣に置きます。
 
 ### Windows ビルド概要
 
-詳細なコマンドは上部の英語手順と同じです。Windows 上で依存導入、モデル取得、LGPL 構成の `ffmpeg.exe` / `ffprobe.exe` を `bin\` に配置し、PyInstaller onedir で `dist\Mojika` を作ります。`moji_config.json` の `store_url` が空なら支払いボタンは出ません。フォルダ全体を配布し、exe 単体では配布しません。
+詳細なコマンドは上部の英語手順と同じです。Windows 上で依存導入、モデル取得、LGPL 構成の `ffmpeg.exe` / `ffprobe.exe` を `bin\` に配置し、PyInstaller onedir で `dist\Mojika` を作ります。`moji_config.json` の `store_url` が空なら支払いボタンは出ません。本体フォルダ全体を配布し、exe 単体では配布しません。モデルは int8 変換したものを別 ZIP で配布し、利用者が `models` フォルダをアプリの隣に置く形です。
 
 ライセンス: 本体 MIT。同梱物は `THIRD_PARTY_LICENSES.md` を参照し、リリース時には正確な upstream ライセンス本文を同梱してください。

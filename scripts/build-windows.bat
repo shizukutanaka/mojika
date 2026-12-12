@@ -63,6 +63,18 @@ if not exist "models\faster-whisper-small\model.bin" (
 )
 if exist "models\faster-whisper-small\.cache" rmdir /s /q "models\faster-whisper-small\.cache"
 
+rem The model ships as its own download (Mojika-Model.zip) so that app
+rem updates do not force a full re-download. Convert the downloaded
+rem float16 weights to the smaller int8 storage form first; the runtime
+rem configuration and tokenizer files carry over unchanged.
+echo Converting the model to its smaller int8 form...
+"%VPY%" scripts\quantize_model.py models\faster-whisper-small models\faster-whisper-small-int8 >> "%LOG%" 2>&1
+if errorlevel 1 (
+  echo Model conversion failed. See build-mojika.log
+  pause
+  exit /b 1
+)
+
 if not exist "bin\ffmpeg.exe" (
   echo bin\ffmpeg.exe is missing. This build pack is incomplete.
   pause
@@ -70,7 +82,7 @@ if not exist "bin\ffmpeg.exe" (
 )
 
 echo Building Mojika. This can take several minutes...
-"%VPI%" --noconfirm --clean --onedir --windowed --name Mojika --collect-all customtkinter --collect-all tkinterdnd2 --collect-all faster_whisper --add-data "models/faster-whisper-small;models/faster-whisper-small" --add-data "moji_config.json;." --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" run_moji.py >> "%LOG%" 2>&1
+"%VPI%" --noconfirm --clean --onedir --windowed --name Mojika --collect-all customtkinter --collect-all tkinterdnd2 --collect-all faster_whisper --add-data "moji_config.json;." --add-binary "bin/ffmpeg.exe;bin" --add-binary "bin/ffprobe.exe;bin" run_moji.py >> "%LOG%" 2>&1
 if errorlevel 1 (
   echo Build failed. See build-mojika.log
   pause
@@ -94,9 +106,23 @@ if errorlevel 1 (
   exit /b 1
 )
 
+echo Creating Mojika-Model.zip ...
+if exist "modelpkg" rmdir /s /q "modelpkg"
+mkdir "modelpkg\models\faster-whisper-small"
+copy /y "models\faster-whisper-small-int8\*" "modelpkg\models\faster-whisper-small\" >> "%LOG%" 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Compress-Archive -Path 'modelpkg\models' -DestinationPath 'Mojika-Model.zip' -Force" >> "%LOG%" 2>&1
+if errorlevel 1 (
+  echo Model zip creation failed. The staged folder modelpkg is still available. See build-mojika.log
+  pause
+  exit /b 1
+)
+
 echo.
-echo SUCCESS: Mojika-Windows.zip was created in this folder.
-echo For a first check, run dist\Mojika\Mojika.exe and transcribe a short file.
+echo SUCCESS: Mojika-Windows.zip and Mojika-Model.zip were created in this folder.
+echo Users unzip Mojika-Windows.zip, then unzip Mojika-Model.zip into the
+echo same Mojika folder so that "models" sits next to Mojika.exe.
+echo For a first check, copy modelpkg\models into dist\Mojika, run
+echo dist\Mojika\Mojika.exe and transcribe a short file.
 echo Details are in build-mojika.log
 pause
 exit /b 0
