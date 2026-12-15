@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from html import escape
 from typing import Iterable
 
@@ -32,15 +32,20 @@ class TranscriptSegment:
     words: tuple[WordTiming, ...] = ()
     no_speech_prob: float | None = None
     avg_logprob: float | None = None
+    likely_not_speech: bool = field(init=False, default=False)
 
-    @property
-    def likely_not_speech(self) -> bool:
-        """True when the engine's confidence signals mark this segment as
-        likely not speech (silence, music or noise that Whisper filled
-        with invented text). Advisory only: the text is kept in every
-        output; the flag exists so callers can tell the user which parts
-        to distrust. Segments without confidence data are never flagged.
+    def __post_init__(self) -> None:
+        """Materialize the advisory not-speech flag on the structured data.
+
+        The engine's confidence signals mark segments that are likely not
+        speech (silence, music or noise that Whisper filled with invented
+        text). The text is kept in every output; the stored boolean exists
+        so structured consumers do not need to reimplement the threshold
+        logic. Segments without confidence data are never flagged.
         """
+        object.__setattr__(self, "likely_not_speech", self._confidence_indicates_not_speech())
+
+    def _confidence_indicates_not_speech(self) -> bool:
         if self.no_speech_prob is not None and self.no_speech_prob >= NO_SPEECH_PROB_THRESHOLD:
             return True
         if self.avg_logprob is not None and self.avg_logprob <= AVG_LOGPROB_THRESHOLD:
