@@ -135,6 +135,10 @@ def _merge_cues(first: TranscriptSegment, second: TranscriptSegment) -> Transcri
     )
 
 
+def _word_text_matches_segment(segment: TranscriptSegment, words: list[WordTiming]) -> bool:
+    return "".join(word.word for word in words).strip() == segment.text.strip()
+
+
 def split_segment_cues(
     segment: TranscriptSegment,
     max_seconds: float = SUBTITLE_MAX_CUE_SECONDS,
@@ -144,14 +148,15 @@ def split_segment_cues(
 
     A cue is closed before the word that would push it past the duration
     or character limit (a single word longer than a limit forms its own
-    cue). When the segment carries no usable word timings the segment
-    itself is returned unchanged, so subtitle output degrades to the
-    historical segment-per-cue behaviour. No cue text is ever dropped:
-    a cue whose time range is unusable is merged into a neighbour
-    instead of being left for the renderers to skip.
+    cue). When the segment carries no usable word timings, or the timed
+    words do not reproduce the segment text exactly, the segment itself is
+    returned unchanged, so subtitle output degrades to the historical
+    segment-per-cue behaviour rather than losing untimed words. No cue
+    text is ever dropped: a cue whose time range is unusable is merged
+    into a neighbour instead of being left for the renderers to skip.
     """
     words = _usable_words(segment)
-    if not words:
+    if not words or not _word_text_matches_segment(segment, words):
         return [segment]
     groups: list[list[WordTiming]] = []
     current: list[WordTiming] = []

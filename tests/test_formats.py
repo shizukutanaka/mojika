@@ -151,6 +151,10 @@ def _words(count, start=0.0, step=1.0, template=" w{}"):
     )
 
 
+def _joined_words(words):
+    return "".join(word.word for word in words).strip()
+
+
 def test_confidence_flag_thresholds():
     def seg(**kwargs):
         return TranscriptSegment(0.0, 1.0, "text", **kwargs)
@@ -209,7 +213,8 @@ def test_no_note_when_nothing_is_flagged():
 
 
 def test_srt_splits_long_segment_on_word_boundaries():
-    segment = TranscriptSegment(0.0, 20.0, "ignored segment text", words=_words(20))
+    words = _words(20)
+    segment = TranscriptSegment(0.0, 20.0, _joined_words(words), words=words)
     srt = segments_to_srt([segment])
     blocks = srt.strip().split("\n\n")
     # 20 one-second words with a 7-second cap: cues of 7, 7 and 6 words.
@@ -217,11 +222,14 @@ def test_srt_splits_long_segment_on_word_boundaries():
     assert blocks[0].startswith("1\n00:00:00,000 --> 00:00:07,000\nw0 w1 w2 w3 w4 w5 w6")
     assert blocks[1].startswith("2\n00:00:07,000 --> 00:00:14,000")
     assert blocks[2].startswith("3\n00:00:14,000 --> 00:00:20,000")
-    assert "ignored segment text" not in srt
+    assert "".join(f"w{i}" for i in range(20)) == "".join(
+        word for block in blocks for word in block.splitlines()[2:] if word.strip()
+    ).replace(" ", "")
 
 
 def test_vtt_splits_long_segment_on_word_boundaries():
-    segment = TranscriptSegment(0.0, 20.0, "ignored", words=_words(20))
+    words = _words(20)
+    segment = TranscriptSegment(0.0, 20.0, _joined_words(words), words=words)
     vtt = segments_to_vtt([segment])
     assert vtt.count("-->") == 3
     assert "00:00:07.000 --> 00:00:14.000" in vtt
@@ -229,7 +237,7 @@ def test_vtt_splits_long_segment_on_word_boundaries():
 
 def test_cue_split_respects_character_limit():
     words = tuple(WordTiming(i * 0.1, (i + 1) * 0.1, " abcdefghij") for i in range(30))
-    segment = TranscriptSegment(0.0, 3.0, "ignored", words=words)
+    segment = TranscriptSegment(0.0, 3.0, _joined_words(words), words=words)
     cues = split_segment_cues(segment)
     assert len(cues) > 1
     assert all(len(cue.text) <= 84 for cue in cues)
@@ -242,6 +250,25 @@ def test_cue_split_falls_back_to_segment_without_words():
     srt = segments_to_srt([segment])
     assert srt.count("-->") == 1
     assert "a very long segment without word timings" in srt
+
+
+def test_cue_split_falls_back_when_timed_words_do_not_cover_segment_text():
+    words = (WordTiming(0.0, 1.0, " Hello"), WordTiming(2.0, 3.0, " world"))
+    segment = TranscriptSegment(0.0, 3.0, "Hello missing world", words=words)
+
+    assert split_segment_cues(segment) == [segment]
+    srt = segments_to_srt([segment])
+    assert srt.count("-->") == 1
+    assert "Hello missing world" in srt
+
+
+def test_txt_output_is_identical_with_and_without_word_timings():
+    words = tuple(WordTiming(i, i + 1, f" w{i}") for i in range(9))
+    text = _joined_words(words)
+    timed = TranscriptSegment(0.0, 9.0, text, words=words)
+    untimed = TranscriptSegment(0.0, 9.0, text)
+
+    assert segments_to_txt([timed]) == segments_to_txt([untimed]) == text + "\n"
 
 
 def test_cue_split_falls_back_when_word_times_are_unusable():
@@ -271,7 +298,7 @@ def test_cue_split_merges_zero_width_words_into_neighbouring_cue():
         WordTiming(3.0, 3.0, " stuck"),
         WordTiming(3.0, 6.0, " end"),
     )
-    segment = TranscriptSegment(0.0, 6.0, "ignored", words=words)
+    segment = TranscriptSegment(0.0, 6.0, _joined_words(words), words=words)
     cues = split_segment_cues(segment)
     assert len(cues) == 1
     assert cues[0].text == "start stuck end"
@@ -279,7 +306,8 @@ def test_cue_split_merges_zero_width_words_into_neighbouring_cue():
 
 
 def test_split_cues_inherit_confidence_flag():
-    segment = TranscriptSegment(0.0, 20.0, "ignored", words=_words(20), avg_logprob=-1.5)
+    words = _words(20)
+    segment = TranscriptSegment(0.0, 20.0, _joined_words(words), words=words, avg_logprob=-1.5)
     cues = split_segment_cues(segment)
     assert len(cues) == 3
     assert all(cue.likely_not_speech for cue in cues)
