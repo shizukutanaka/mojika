@@ -106,3 +106,20 @@ def test_transcribe_skips_words_with_unusable_times(monkeypatch):
     _, result = _run(monkeypatch, [fake_segment])
     (segment,) = result.segments
     assert [(w.start, w.end, w.word) for w in segment.words] == [(1.0, 2.0, " good")]
+
+
+def test_transcribe_reports_progress_from_segment_end_over_media_duration(monkeypatch):
+    fake_segments = [
+        SimpleNamespace(start=0.0, end=6.0, text="first"),
+        SimpleNamespace(start=6.0, end=15.0, text="second"),
+    ]
+    model = _FakeModel(fake_segments)
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: 30.0)
+    progress = []
+
+    transcriber.transcribe("unused.wav", progress_callback=progress.append)
+
+    assert progress == [0.2, 0.5, 1.0]

@@ -6,6 +6,7 @@ import sys
 import threading
 import webbrowser
 from pathlib import Path
+from time import monotonic
 from tkinter import filedialog, messagebox
 
 import customtkinter as ctk
@@ -41,6 +42,15 @@ def resolve_initial_language(config: AppConfig) -> str:
     return config.language or detect_system_language()
 
 
+def _format_elapsed(seconds: float) -> str:
+    total_seconds = max(0, int(seconds))
+    minutes, secs = divmod(total_seconds, 60)
+    hours, minutes = divmod(minutes, 60)
+    if hours:
+        return f"{hours}:{minutes:02d}:{secs:02d}"
+    return f"{minutes}:{secs:02d}"
+
+
 class MojiApp(_BaseRoot):
     def __init__(self):
         super().__init__()
@@ -58,6 +68,11 @@ class MojiApp(_BaseRoot):
         self.worker: threading.Thread | None = None
         self.pending_files: list[Path] = []
         self.output_text = ""
+        self._progress_clock_running = False
+        self._progress_clock_job = None
+        self._progress_started_at = None
+        self._progress_fraction = 0.0
+        self._progress_stage = "converting"
         self.language_names = dict(LANGUAGE_NAMES)
         self.language_codes = {value: key for key, value in self.language_names.items()}
 
@@ -166,6 +181,8 @@ class MojiApp(_BaseRoot):
         if not self.worker or not self.worker.is_alive():
             self.status_label.configure(text=t("ready"))
             self.progress_label.configure(text="")
+        elif getattr(self, "_progress_clock_running", False):
+            self._render_progress_label()
 
     def _show_config_load_error(self) -> None:
         if self.config_load_error:
@@ -226,6 +243,7 @@ class MojiApp(_BaseRoot):
         self.success_frame.grid_remove()
         self.progress.set(0)
         self.status_label.configure(text=self.translator.t("transcribing"))
+        self._start_progress_clock()
 
         self.worker = threading.Thread(target=self._run_transcription, args=(source,), daemon=True)
         self.worker.start()
@@ -250,13 +268,49 @@ class MojiApp(_BaseRoot):
         else:
             self.after(0, self._on_success, result)
 
-    def _on_progress(self, fraction: float, stage: str) -> None:
-        self.progress.set(max(0.0, min(1.0, fraction)))
-        stage_text = self.translator.t(stage if stage in ("converting", "transcribing") else "transcribing")
+    def _start_progress_clock(self) -> None:
+        self._stop_progress_clock()
+        self._progress_clock_running = True
+        self._progress_clock_job = None
+        self._progress_started_at = monotonic()
+        self._progress_fraction = 0.0
+        self._progress_stage = "converting"
+        self._render_progress_label()
+        self._progress_clock_job = self.after(1000, self._tick_progress_clock)
+
+    def _stop_progress_clock(self) -> None:
+        self._progress_clock_running = False
+        job = self._progress_clock_job
+        self._progress_clock_job = None
+        if job is not None:
+            self.after_cancel(job)
+
+    def _tick_progress_clock(self) -> None:
+        if not self._progress_clock_running:
+            return
+        self._render_progress_label()
+        self._progress_clock_job = self.after(1000, self._tick_progress_clock)
+
+    def _render_progress_label(self) -> None:
+        fraction = self._progress_fraction
+        stage_text = self.translator.t(
+            self._progress_stage if self._progress_stage in ("converting", "transcribing") else "transcribing"
+        )
         percent = self.translator.t("progress_percent", percent=fraction * 100)
-        self.progress_label.configure(text=f"{stage_text} {percent}")
+        elapsed = ""
+        if self._progress_started_at is not None:
+            elapsed = f" · {_format_elapsed(monotonic() - self._progress_started_at)}"
+        self.progress_label.configure(text=f"{stage_text} {percent}{elapsed}")
+
+    def _on_progress(self, fraction: float, stage: str) -> None:
+        fraction = max(0.0, min(1.0, fraction))
+        self._progress_fraction = fraction
+        self._progress_stage = stage
+        self.progress.set(fraction)
+        self._render_progress_label()
 
     def _on_success(self, result) -> None:
+        self._stop_progress_clock()
         transcript_text = segments_to_txt(result.transcript.segments)
         self.output_text = transcript_text
         self.textbox.delete("1.0", "end")
@@ -273,6 +327,7 @@ class MojiApp(_BaseRoot):
         self._start_next_pending()
 
     def _on_cancelled(self) -> None:
+        self._stop_progress_clock()
         self.open_button.configure(state="normal")
         self.cancel_button.configure(state="disabled")
         self.status_label.configure(text=self.translator.t("cancelled"))
@@ -280,6 +335,7 @@ class MojiApp(_BaseRoot):
         self._start_next_pending()
 
     def _on_error(self, exc: Exception) -> None:
+        self._stop_progress_clock()
         self.open_button.configure(state="normal")
         self.cancel_button.configure(state="disabled")
         self.status_label.configure(text=self.translator.t("error", message=str(exc)))

@@ -50,6 +50,13 @@ def make_bare_app():
     app.worker = None
     app.pending_files = []
     app.output_text = ""
+    app._progress_clock_running = False
+    app._progress_clock_job = None
+    app._progress_started_at = None
+    app._progress_fraction = 0.0
+    app._progress_stage = "converting"
+    app.after = lambda delay, callback, *args: 1
+    app.after_cancel = lambda job: None
     for name in (
         "textbox",
         "copy_button",
