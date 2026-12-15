@@ -1,5 +1,7 @@
 import pytest
 
+from dataclasses import asdict, fields
+
 from moji.formats import (
     TranscriptSegment,
     WordTiming,
@@ -163,6 +165,19 @@ def test_confidence_flag_thresholds():
     assert seg(no_speech_prob=0.9, avg_logprob=-0.2).likely_not_speech is True
     assert seg(no_speech_prob=0.1, avg_logprob=-1.4).likely_not_speech is True
     assert seg(no_speech_prob=0.1, avg_logprob=-0.2).likely_not_speech is False
+
+
+def test_confidence_flag_is_materialized_in_structured_segment_data():
+    segment = TranscriptSegment(0.0, 2.0, "invented over silence", no_speech_prob=0.95)
+
+    assert "likely_not_speech" in {field.name for field in fields(TranscriptSegment)}
+    assert asdict(segment)["likely_not_speech"] is True
+
+
+def test_unflagged_segment_materializes_false_in_structured_segment_data():
+    segment = TranscriptSegment(0.0, 2.0, "plain speech", no_speech_prob=0.05, avg_logprob=-0.2)
+
+    assert asdict(segment)["likely_not_speech"] is False
 
 
 def test_flagged_segment_text_is_kept_in_every_output():
