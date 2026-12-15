@@ -114,3 +114,39 @@ def test_boundary_check_marker_variants_and_overlap():
     result = metrics.check_boundary(sentences, "marker art")
     assert result["missing"] == []
     assert result["repeated"] == []
+
+
+def test_character_error_stats_counts_units_and_errors():
+    stats = metrics.character_error_stats("あいうえお", "あいうえか")
+    assert stats["reference_units"] == 5
+    assert stats["errors"] == 1
+    assert stats["cer"] == 0.2
+
+
+def test_word_error_rate_english_perfect_and_substitution():
+    assert metrics.word_error_rate("Hello, world again", "hello world again", "en") == 0.0
+    assert metrics.word_error_rate("hello world again", "hello moon again", "en") == 1 / 3
+
+
+def test_word_error_stats_english_count_tokens():
+    stats = metrics.word_error_stats("hello world again", "hello brave world again", "en")
+    assert stats["reference_units"] == 3
+    assert stats["hypothesis_units"] == 4
+    assert stats["errors"] == 1
+    assert stats["wer"] == 1 / 3
+
+
+def test_word_error_rate_japanese_perfect_and_punctuation_variant():
+    assert metrics.word_error_rate("今日は良い天気です", "今日は良い天気です", "ja") == 0.0
+    assert metrics.word_error_rate("今日は良い天気です", "今日は、良い天気です。", "ja") == 0.0
+
+
+def test_word_error_rate_japanese_detects_changed_content():
+    wer = metrics.word_error_rate("今日は良い天気です", "明日は良い天気です", "ja")
+    assert wer > 0.0
+
+
+def test_word_error_stats_japanese_use_token_units_not_characters():
+    stats = metrics.word_error_stats("今日は良い天気です", "今日は良い天気です", "ja")
+    assert 0 < stats["reference_units"] < len("今日は良い天気です")
+    assert stats["errors"] == 0

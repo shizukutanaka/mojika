@@ -32,7 +32,9 @@ long-form transcription.
 Implemented in `metrics.py` (unit-tested by `tests/test_eval_metrics.py`):
 
 * Text is normalized — NFKC, case folded, katakana folded to hiragana,
-  punctuation and whitespace removed — then scored with CER.
+  punctuation and whitespace removed — then scored with CER. Accuracy
+  reports also carry token-based WER; Japanese tokens use the fixed
+  `janome==0.5.2` convention documented in `RTF-WER-PROCEDURE.md`.
 * Boundary cases additionally check each sentence's unique keyword
   ("marker"): never appearing = suspected drop, appearing more than once
   = suspected repetition, plus the output/reference length ratio as a
@@ -63,6 +65,17 @@ A JSON report is written to `eval/last-report.json`. A full run takes a
 few minutes on an idle machine (longer under load); the model is loaded
 once for all cases.
 
+## Measuring speed knobs
+
+`run_eval.py` remains the fixed production-settings regression harness. When
+measuring a speed-related knob (quantization/model storage, compute type,
+beam width, VAD, CPU threading, or worker count), use
+`measure_rtf_wer.py` and follow `RTF-WER-PROCEDURE.md`. The required record
+is paired: the Japanese accuracy RTF and Japanese WER over the same audio
+in the same row, with overall RTF, CER, and case-level detail in the JSONL
+artifact. The current Japanese fixtures stay report-only; the procedure does
+not turn them into a real-speech quality claim.
+
 Fixtures are committed WAV files (16 kHz mono). Regenerating them needs
 ffmpeg (English, via the `flite` filter — the same style as
 `samples/sample-speech.wav`) and espeak-ng (Japanese). The nonspeech
@@ -74,6 +87,9 @@ library only and need neither:
 ```
 
 ## Latest measured results (2026-12-12, this repository's environment)
+
+These historical results predate the paired RTF/WER measurement procedure.
+They remain regression-baseline evidence, not speed-knob adoption records.
 
 Measured with word timestamps and per-segment confidence capture enabled
 (the settings the cue-splitting and hallucination-flag features ship

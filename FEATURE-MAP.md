@@ -127,10 +127,10 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 
 - モデル探索: `moji.transcriber.default_model_path`
   - 候補は `moji.transcriber.model_candidates` の順: `moji.paths.runtime_root`
-    配下の `models/faster-whisper-small`、次に（パッケージ実行時）
+    配下の models/faster-whisper-small、次に（パッケージ実行時）
     `moji.paths.executable_dir` の隣の同パス、最後にカレントフォルダの同パス。
-    中に `models/faster-whisper-small/model.bin` があることが条件。
-    配布は本体とモデルを分けており、利用者はモデル側の `models` フォルダを
+    中に models/faster-whisper-small/model.bin があることが条件。
+    配布は本体とモデルを分けており、利用者はモデル側の models フォルダを
     アプリの隣に置く。見つからない場合は置き場所を案内する文面で
     `moji.transcriber.ModelNotFoundError` を出す。
   - 明示指定がある場合は `moji.transcriber.Transcriber` の初期化で検証し、
@@ -172,9 +172,11 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 
 - 実行: `eval/run_eval.py`（引数 --only と --model-path は
   `eval/README.md` が正本）。
-- ケース定義: `eval/cases.json`（en-accuracy / ja-accuracy / en-boundary /
-  ja-boundary の4件。日本語の2件は report_only）。
-- 採点: `eval/metrics.py`（CER と境界ケースのキーワード検査）。
+- ケース定義: `eval/cases.json`（en/ja accuracy、en/ja boundary、
+  en-silence / en-music の6件。日本語の accuracy / boundary は report_only）。
+- 採点: `eval/metrics.py`（CER、固定規約の WER、境界ケースのキーワード検査）。
+- 高速化ノブの測定: `eval/measure_rtf_wer.py`。RTF と日本語 WER を対で
+  記録する固定手順は `eval/RTF-WER-PROCEDURE.md`。
 - フィクスチャ生成: `eval/generate_fixtures.py`。
 
 ## 9. ビルド・配布
@@ -183,7 +185,7 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
   `README.md` の Windows onedir build procedure。
 - 配布物は2つに分かれる: 本体（モデルなし）と、モデル単体
   （`scripts/quantize_model.py` で int8 保存形式へ変換した
-  `models/faster-whisper-small`）。アプリ更新時は本体だけを
+  models/faster-whisper-small）。アプリ更新時は本体だけを
   再ダウンロードすればよい。
 - 同梱ライセンス: `LICENSE` と `THIRD_PARTY_LICENSES.md`。
 - 依存定義: `pyproject.toml`、`requirements.txt`、`requirements-dev.txt`。

@@ -5,6 +5,7 @@ records the arguments transcribe() was called with, which pins the
 word_timestamps=True switch that the subtitle cue splitting relies on.
 """
 
+import sys
 import threading
 from types import SimpleNamespace
 
@@ -123,3 +124,48 @@ def test_transcribe_reports_progress_from_segment_end_over_media_duration(monkey
     transcriber.transcribe("unused.wav", progress_callback=progress.append)
 
     assert progress == [0.2, 0.5, 1.0]
+
+
+def test_transcribe_uses_instance_speed_knobs(monkeypatch):
+    model = _FakeModel([])
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    transcriber.beam_size = 1
+    transcriber.vad_filter = False
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: 30.0)
+
+    transcriber.transcribe("unused.wav")
+
+    assert model.calls[0]["beam_size"] == 1
+    assert model.calls[0]["vad_filter"] is False
+
+
+def test_load_model_uses_instance_engine_knobs(monkeypatch, tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"stub")
+    captured = {}
+
+    class FakeWhisperModel:
+        def __init__(self, path, **kwargs):
+            captured["path"] = path
+            captured.update(kwargs)
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    transcriber = Transcriber(
+        model_dir,
+        compute_type="float16",
+        cpu_threads=2,
+        num_workers=3,
+    )
+
+    transcriber._load_model()
+
+    assert captured == {
+        "path": str(model_dir.resolve()),
+        "device": "cpu",
+        "compute_type": "float16",
+        "cpu_threads": 2,
+        "num_workers": 3,
+    }
