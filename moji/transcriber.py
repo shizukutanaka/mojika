@@ -92,11 +92,25 @@ class TranscriptionResult:
 
 
 class Transcriber:
-    def __init__(self, model_path: str | Path | None = None):
+    def __init__(
+        self,
+        model_path: str | Path | None = None,
+        *,
+        compute_type: str = MODEL_COMPUTE_TYPE,
+        beam_size: int = 5,
+        vad_filter: bool = True,
+        cpu_threads: int = 0,
+        num_workers: int = 1,
+    ):
         path = Path(model_path).expanduser() if model_path else default_model_path()
         if not path.is_dir() or not (path / "model.bin").is_file():
             raise ModelNotFoundError(f"local faster-whisper model directory not found: {path}")
         self.model_path = str(path.resolve())
+        self.compute_type = compute_type
+        self.beam_size = beam_size
+        self.vad_filter = vad_filter
+        self.cpu_threads = cpu_threads
+        self.num_workers = num_workers
         self._model = None
         self._model_lock = threading.Lock()
 
@@ -109,7 +123,9 @@ class Transcriber:
                     self._model = WhisperModel(
                         self.model_path,
                         device="cpu",
-                        compute_type=MODEL_COMPUTE_TYPE,
+                        compute_type=getattr(self, "compute_type", MODEL_COMPUTE_TYPE),
+                        cpu_threads=getattr(self, "cpu_threads", 0),
+                        num_workers=getattr(self, "num_workers", 1),
                     )
         return self._model
 
@@ -126,8 +142,8 @@ class Transcriber:
         duration = probe_duration(wav_path)
         segments_iter, info = model.transcribe(
             str(wav_path),
-            beam_size=5,
-            vad_filter=True,
+            beam_size=getattr(self, "beam_size", 5),
+            vad_filter=getattr(self, "vad_filter", True),
             # Word timings let the subtitle renderers split long segments
             # into readable cues on word boundaries; the segments also
             # keep the engine's per-segment confidence signals

@@ -1,12 +1,16 @@
 """Pure scoring functions for the Mojika evaluation set.
 
-Standard library only, no model access: these functions are unit-tested by
-tests/test_eval_metrics.py and used by eval/run_eval.py.
+No model access: these functions are unit-tested by
+tests/test_eval_metrics.py and used by eval/run_eval.py. Japanese word
+segmentation for WER uses the pinned development dependency janome, imported
+lazily so the character and boundary metrics stay standard-library only.
 
 The yardstick is the same for every language:
 
 * Text is normalized (case folded, katakana folded to hiragana, punctuation
   and whitespace removed) and scored with character error rate (CER).
+  Accuracy reports also use token-based word error rate (WER); Japanese
+  tokens are janome surface forms under the same token normalization.
 * Boundary cases additionally check each sentence's unique keyword
   ("marker"): a marker that never appears is a suspected drop, a marker
   that appears more than once is a suspected repetition, and the overall
@@ -17,8 +21,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Sequence
+from typing import Any
 
 _PUNCT_OR_SPACE = re.compile(r"[\s\W_]+", re.UNICODE)
+_WORD = re.compile(r"[^\W_]+", re.UNICODE)
+_JANOME_TOKENIZER = None
 
 
 def _katakana_to_hiragana(text: str) -> str:
@@ -41,8 +49,8 @@ def normalize(text: str) -> str:
     return _PUNCT_OR_SPACE.sub("", text)
 
 
-def edit_distance(a: str, b: str) -> int:
-    """Levenshtein distance between two strings."""
+def edit_distance(a: Sequence[Any], b: Sequence[Any]) -> int:
+    """Levenshtein distance between two sequences."""
     if a == b:
         return 0
     if not a:
@@ -64,13 +72,80 @@ def edit_distance(a: str, b: str) -> int:
     return previous[-1]
 
 
-def character_error_rate(reference: str, hypothesis: str) -> float:
-    """CER over normalized text. 0.0 is a perfect match."""
+def character_error_stats(reference: str, hypothesis: str) -> dict:
+    """Detailed CER over normalized text."""
     ref = normalize(reference)
     hyp = normalize(hypothesis)
+    errors = edit_distance(ref, hyp)
     if not ref:
-        return 0.0 if not hyp else 1.0
-    return edit_distance(ref, hyp) / len(ref)
+        cer = 0.0 if not hyp else 1.0
+    else:
+        cer = errors / len(ref)
+    return {
+        "reference_units": len(ref),
+        "hypothesis_units": len(hyp),
+        "errors": errors,
+        "cer": cer,
+    }
+
+
+def character_error_rate(reference: str, hypothesis: str) -> float:
+    """CER over normalized text. 0.0 is a perfect match."""
+    return character_error_stats(reference, hypothesis)["cer"]
+
+
+def _janome_tokenizer():
+    global _JANOME_TOKENIZER
+    if _JANOME_TOKENIZER is None:
+        try:
+            from janome.tokenizer import Tokenizer
+        except ImportError as exc:
+            raise RuntimeError(
+                "Japanese WER requires janome; install the development dependencies "
+                "with: python -m pip install -r requirements-dev.txt"
+            ) from exc
+        _JANOME_TOKENIZER = Tokenizer()
+    return _JANOME_TOKENIZER
+
+
+def japanese_word_tokens(text: str) -> list[str]:
+    """Tokenize Japanese with the fixed janome convention used for WER."""
+    tokens = []
+    for token in _janome_tokenizer().tokenize(unicodedata.normalize("NFKC", text)):
+        surface = normalize(token.surface)
+        if surface:
+            tokens.append(surface)
+    return tokens
+
+
+def word_tokens(text: str, language: str) -> list[str]:
+    """Tokenize text using the per-language convention fixed for WER."""
+    if language.lower().startswith("ja"):
+        return japanese_word_tokens(text)
+    folded = unicodedata.normalize("NFKC", _katakana_to_hiragana(text)).lower()
+    return _WORD.findall(folded)
+
+
+def word_error_stats(reference: str, hypothesis: str, language: str) -> dict:
+    """Detailed WER using the fixed per-language tokenization convention."""
+    ref = word_tokens(reference, language)
+    hyp = word_tokens(hypothesis, language)
+    errors = edit_distance(ref, hyp)
+    if not ref:
+        wer = 0.0 if not hyp else 1.0
+    else:
+        wer = errors / len(ref)
+    return {
+        "reference_units": len(ref),
+        "hypothesis_units": len(hyp),
+        "errors": errors,
+        "wer": wer,
+    }
+
+
+def word_error_rate(reference: str, hypothesis: str, language: str) -> float:
+    """WER over normalized tokens. 0.0 is a perfect match."""
+    return word_error_stats(reference, hypothesis, language)["wer"]
 
 
 def count_marker_occurrences(normalized_hypothesis: str, markers: list[str]) -> int:

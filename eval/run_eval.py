@@ -6,7 +6,9 @@ language detection) and transcribes every fixture in eval/cases.json.
 
 Scoring (same yardstick for every language, see eval/metrics.py):
 
-* accuracy cases: character error rate (CER) over normalized text.
+* accuracy cases: character error rate (CER) over normalized text, plus
+  token-based word error rate (WER) using the fixed per-language
+  tokenization convention in eval/metrics.py.
 * boundary cases: per-sentence keyword checks for drops ("missing") and
   repetitions ("repeated"), plus the output/reference length ratio.
 * nonspeech cases: the fixture contains no speech (silence / music), so
@@ -51,9 +53,9 @@ from moji.transcriber import Transcriber  # noqa: E402
 
 def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
     fixture_path = EVAL_DIR / case["fixture"]
-    started = time.time()
+    started = time.perf_counter()
     result = transcriber.transcribe(fixture_path)
-    elapsed = time.time() - started
+    elapsed = time.perf_counter() - started
     hypothesis = " ".join(segment.text for segment in result.segments)
     reference = "".join(sentence["text"] for sentence in case["sentences"])
     thresholds = case.get("thresholds", {})
@@ -64,14 +66,25 @@ def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
         "report_only": bool(case.get("report_only", False)),
         "detected_language": result.detected_language,
         "language_probability": round(result.language_probability, 3),
-        "audio_seconds": round(result.duration_seconds, 1),
-        "elapsed_seconds": round(elapsed, 1),
+        "audio_seconds": round(result.duration_seconds, 3),
+        "elapsed_seconds": round(elapsed, 3),
+        "rtf": round(elapsed / result.duration_seconds, 4) if result.duration_seconds else None,
         "hypothesis": hypothesis,
         "failures": [],
     }
     if case["kind"] == "accuracy":
-        cer = metrics.character_error_rate(reference, hypothesis)
+        cer_stats = metrics.character_error_stats(reference, hypothesis)
+        wer_stats = metrics.word_error_stats(reference, hypothesis, case["language"])
+        cer = cer_stats["cer"]
         report["cer"] = round(cer, 4)
+        report["cer_errors"] = cer_stats["errors"]
+        report["cer_reference_units"] = cer_stats["reference_units"]
+        report["wer"] = round(wer_stats["wer"], 4)
+        report["wer_errors"] = wer_stats["errors"]
+        report["wer_reference_units"] = wer_stats["reference_units"]
+        report["wer_tokenizer"] = (
+            "janome-0.5.2" if case["language"].lower().startswith("ja") else "unicode-word"
+        )
         cer_max = thresholds.get("cer_max")
         if cer_max is not None and cer > cer_max:
             report["failures"].append(f"CER {cer:.3f} exceeds threshold {cer_max}")
@@ -142,7 +155,10 @@ def main(argv: list[str] | None = None) -> int:
         status = "REPORT" if report["report_only"] else ("PASS" if report["passed"] else "FAIL")
         detail = ""
         if case["kind"] == "accuracy":
-            detail = f"CER={report['cer']:.3f}"
+            detail = (
+                f"CER={report['cer']:.3f} WER={report['wer']:.3f} "
+                f"RTF={report['rtf']:.3f}"
+            )
         elif case["kind"] == "nonspeech":
             detail = (
                 f"text_segments={report['text_segments']} "
