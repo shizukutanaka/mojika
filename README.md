@@ -14,6 +14,9 @@ The only payment path is an optional pay-what-you-want button shown on the succe
 - Local conversion to mono 16 kHz WAV through ffmpeg
 - Local faster-whisper inference using the small model with `compute_type="int8"`
 - TXT, SRT, and VTT output files
+- Word timestamps captured during transcription, enabling subtitle cue splitting at word boundaries
+- Readable SRT/VTT subtitles: when usable word timings exist, long cues are split on word boundaries using readability limits of 7 seconds per cue, 2 lines per cue, and per-language line lengths (42 characters for most languages, 16 for Japanese/Chinese/Korean)
+- Advisory likely-not-speech flags from engine confidence signals, intended to surface possible hallucinations; the flag never removes text, and VTT files include a NOTE comment identifying flagged cue ranges
 - Result display and copy button
 - 95-language UI switching
 - Progress display and cooperative cancellation
@@ -101,7 +104,7 @@ PyInstaller does not cross-compile Windows executables from Linux. Run these ste
 5. Configure payment if the store is ready. Edit `moji_config.json`:
 
    ```json
-   {"store_url": "https://example-store.invalid/product"}
+   {"store_url": "https://<your-store-host>/product"}
    ```
 
    Leave it as an empty string to hide the payment button.
@@ -129,14 +132,19 @@ Expected size depends on the exact dependency and ffmpeg builds. Check the final
 
 ### Project layout
 
-- `moji/app.py` — customtkinter desktop UI, worker thread, cancellation, success/payment panel
-- `moji/transcriber.py` — local faster-whisper wrapper
-- `moji/media.py` — input validation and fixed-argument ffmpeg/ffprobe calls
-- `moji/formats.py` — pure TXT/SRT/VTT generation
-- `moji/pricing.py` — pure local cloud-price conversion
+- `moji/__main__.py` — `python -m moji` entry point for the desktop app
+- `moji/app.py` — customtkinter desktop UI, worker thread, cancellation, file queue, success/payment panel
+- `moji/cli.py` — command-line verification runner
+- `moji/config.py` — local configuration load/save and validation for the store URL, UI language, and VAD setting
+- `moji/constants.py` — product, model, language, subtitle, confidence-flag, and pricing constants
+- `moji/formats.py` — pure TXT/SRT/VTT generation, subtitle cue splitting, and confidence-flag rendering
 - `moji/i18n.py` — dictionary-backed strings for 95 languages
+- `moji/media.py` — input validation and fixed-argument ffmpeg/ffprobe calls
+- `moji/paths.py` — runtime path resolution for source checkouts and PyInstaller builds
 - `moji/pipeline.py` — end-to-end conversion, transcription, and output writing
-- `tests/` — unit tests for subtitles, pricing, i18n, config/payment visibility, validation, outputs, and absence of network client code
+- `moji/pricing.py` — pure local cloud-price conversion
+- `moji/transcriber.py` — local faster-whisper wrapper, model discovery, word timings, and cancellation
+- `tests/` — unit tests for subtitles, pricing, i18n, config/payment visibility, validation, outputs, GUI behavior, CLI, evaluation helpers, feature-map drift, and absence of network client code
 
 ### License
 
@@ -156,6 +164,9 @@ Mojika は音声・動画ファイルを利用者の端末内だけで文字起�
 - ffmpeg による mono 16 kHz WAV へのローカル変換
 - faster-whisper small を `compute_type="int8"` でローカル実行
 - TXT / SRT / VTT の保存
+- 文字起こし時に単語タイムスタンプを保持し、字幕キューを単語境界で分割可能にする
+- SRT/VTT の読みやすさ規則: 利用可能な単語タイムスタンプがある場合、7秒・2行・1行42字（日本語・中国語・韓国語は16字）の読みやすさ上限を使い、長いキューを単語境界で分割
+- エンジン信頼度にもとづく「音声でない可能性」フラグ（幻覚の注意情報）。フラグで本文は削除せず、VTT では対象キュー範囲を示す NOTE コメントを記録
 - 結果表示とコピー
 - 95言語 UI 切替
 - 進捗表示とキャンセル
