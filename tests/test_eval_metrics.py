@@ -71,6 +71,12 @@ def test_boundary_check_detects_drop():
     assert result["repeated"] == []
 
 
+def test_boundary_check_detects_drops_at_either_file_edge():
+    sentences = _sentences()
+    assert metrics.check_boundary(sentences, "The keyword is banana. The keyword is cherry.")["missing"] == [0]
+    assert metrics.check_boundary(sentences, "The keyword is apple. The keyword is banana.")["missing"] == [2]
+
+
 def test_boundary_check_detects_repetition_loop():
     result = metrics.check_boundary(
         _sentences(),

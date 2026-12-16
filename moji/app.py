@@ -193,7 +193,11 @@ class MojiApp(_BaseRoot):
         self.translator.set_language(code)
         self._apply_language()
         try:
-            self.config = AppConfig(store_url=self.config.store_url, language=code)
+            self.config = AppConfig(
+                store_url=self.config.store_url,
+                language=code,
+                vad_filter=self.config.vad_filter,
+            )
             save_config(self.config)
         except Exception as exc:
             self.status_label.configure(text=self.translator.t("error", message=str(exc)))
@@ -258,6 +262,7 @@ class MojiApp(_BaseRoot):
         try:
             result = transcribe_media_file(
                 source,
+                vad_filter=self.config.vad_filter,
                 cancel_event=self.cancel_event,
                 progress_callback=lambda fraction, stage: self.after(0, self._on_progress, fraction, stage),
             )
