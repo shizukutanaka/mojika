@@ -19,11 +19,22 @@ USD_JPY_RATE = 150.0  # Fixed display conversion rate; update before release if 
 NO_SPEECH_PROB_THRESHOLD = 0.6
 AVG_LOGPROB_THRESHOLD = -1.0
 
-# Subtitle cue splitting, applied when word timestamps are available: a
-# cue is closed at a word boundary once it would exceed either limit
-# (roughly two 42-character lines, a common subtitle readability guide).
+# Subtitle readability rules, applied when word timestamps are available.
+# Latin-alphabet subtitles commonly use at most two 42-character lines.
+# Japanese and other full-width scripts carry more information per
+# character, so their per-line limit is deliberately a separate constant
+# rather than a fixed reuse of the English value.
+SUBTITLE_MAX_LINES = 2
 SUBTITLE_MAX_CUE_SECONDS = 7.0
-SUBTITLE_MAX_CUE_CHARS = 84
+SUBTITLE_MIN_CUE_SECONDS = 1.0
+SUBTITLE_DEFAULT_MAX_LINE_CHARS = 42
+SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE = {
+    "ja": 16,
+    "zh": 16,
+    "zh-hant": 16,
+    "ko": 16,
+}
+SUBTITLE_MAX_CUE_CHARS = SUBTITLE_DEFAULT_MAX_LINE_CHARS * SUBTITLE_MAX_LINES
 
 CONFIG_FILE_NAME = "moji_config.json"
 DEFAULT_LANGUAGE = "en"

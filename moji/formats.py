@@ -10,8 +10,11 @@ from typing import Iterable
 from .constants import (
     AVG_LOGPROB_THRESHOLD,
     NO_SPEECH_PROB_THRESHOLD,
-    SUBTITLE_MAX_CUE_CHARS,
+    SUBTITLE_DEFAULT_MAX_LINE_CHARS,
     SUBTITLE_MAX_CUE_SECONDS,
+    SUBTITLE_MAX_LINES,
+    SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE,
+    SUBTITLE_MIN_CUE_SECONDS,
 )
 
 
@@ -139,12 +142,187 @@ def _word_text_matches_segment(segment: TranscriptSegment, words: list[WordTimin
     return "".join(word.word for word in words).strip() == segment.text.strip()
 
 
+_SUBTITLE_BREAK_CHARS = frozenset("。、！？!?,.;；:：")
+_CJK_LINE_CHARS = SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE["ja"]
+
+
+def _max_line_chars(language: str | None, text: str) -> int:
+    if language:
+        normalized = language.lower()
+        return SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE.get(
+            normalized,
+            SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE.get(normalized.split("-", 1)[0], SUBTITLE_DEFAULT_MAX_LINE_CHARS),
+        )
+    if any(
+        "\u3040" <= char <= "\u30ff" or "\u4e00" <= char <= "\u9fff" or "\uac00" <= char <= "\ud7af"
+        for char in text
+    ):
+        return _CJK_LINE_CHARS
+    return SUBTITLE_DEFAULT_MAX_LINE_CHARS
+
+
+def _group_stats(words: list[WordTiming], start: int, end: int) -> tuple[float, int]:
+    group = words[start:end]
+    duration = max(word.end for word in group) - min(word.start for word in group)
+    chars = sum(len(word.word) for word in group)
+    return duration, chars
+
+
+def _ends_at_preferred_break(word: WordTiming) -> bool:
+    return bool(word.word.strip().endswith(tuple(_SUBTITLE_BREAK_CHARS)))
+
+
+def _split_word_groups(
+    words: list[WordTiming],
+    *,
+    max_seconds: float,
+    max_chars: int,
+    min_seconds: float,
+    max_line_chars: int,
+) -> list[list[WordTiming]]:
+    """Choose cue boundaries with the readability limits as hard constraints.
+
+    The search first avoids cues shorter than the minimum display time,
+    then avoids line breaks that cannot be placed at a word boundary,
+    keeps the cue count low, and prefers boundaries at punctuation among
+    otherwise equivalent choices. A single over-limit word remains a cue
+    by itself, as before, because there is no word boundary at which it
+    can be divided.
+    """
+    count = len(words)
+    total_duration, total_chars = _group_stats(words, 0, count)
+    if total_duration <= max_seconds and total_chars <= max_chars:
+        return [words]
+
+    best_cost: list[tuple[int, int, int, int] | None] = [None] * (count + 1)
+    best_end = [count] * (count + 1)
+    best_cost[count] = (0, 0, 0, 0)
+    for start in range(count - 1, -1, -1):
+        minimum_start = float("inf")
+        maximum_end = float("-inf")
+        chars = 0
+        for end in range(start + 1, count + 1):
+            word = words[end - 1]
+            minimum_start = min(minimum_start, word.start)
+            maximum_end = max(maximum_end, word.end)
+            chars += len(word.word)
+            duration = maximum_end - minimum_start
+            over_limit = duration > max_seconds or chars > max_chars
+            if over_limit and end > start + 1:
+                break
+            tail = best_cost[end]
+            if tail is None:
+                continue
+            group_words = words[start:end]
+            group_text = "".join(item.word for item in group_words).strip()
+            hard_wrap = _wrap_two_lines_with_status(group_text, group_words, max_line_chars)[1]
+            short_count = tail[0] + (1 if duration < min_seconds else 0)
+            hard_wrap_count = tail[1] + (1 if hard_wrap else 0)
+            cue_count = tail[2] + 1
+            punctuation_breaks = tail[3] + (1 if _ends_at_preferred_break(words[end - 1]) else 0)
+            cost = (short_count, hard_wrap_count, cue_count, -punctuation_breaks)
+            if best_cost[start] is None or cost < best_cost[start] or (cost == best_cost[start] and end > best_end[start]):
+                best_cost[start] = cost
+                best_end[start] = end
+
+    groups: list[list[WordTiming]] = []
+    start = 0
+    while start < count:
+        end = best_end[start]
+        groups.append(words[start:end])
+        start = end
+    return groups
+
+
+def _word_boundary_positions(words: list[WordTiming], text: str) -> list[int]:
+    raw = "".join(word.word for word in words)
+    leading_trimmed = len(raw) - len(raw.lstrip())
+    positions: list[int] = []
+    raw_position = 0
+    for word in words[:-1]:
+        raw_position += len(word.word)
+        position = raw_position - leading_trimmed
+        if 0 < position < len(text):
+            positions.append(position)
+    return positions
+
+
+def _newline_as_space(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", " ")
+
+
+def _wrap_two_lines_with_status(text: str, words: list[WordTiming], max_line_chars: int) -> tuple[str, bool]:
+    """Wrap text, reporting whether a non-word-boundary fallback was needed."""
+    text = _newline_as_space(text)
+    words = [WordTiming(word.start, word.end, _newline_as_space(word.word)) for word in words]
+    if len(text) <= max_line_chars:
+        return text, False
+
+    boundaries = _word_boundary_positions(words, text)
+    candidates = []
+    for position in boundaries:
+        first = text[:position].rstrip()
+        second = text[position:].lstrip()
+        if not first or not second:
+            continue
+        if len(first) > max_line_chars or len(second) > max_line_chars:
+            continue
+        punctuation_rank = 0 if first[-1] in _SUBTITLE_BREAK_CHARS else 1
+        candidates.append((punctuation_rank, abs(len(first) - len(second)), position, first, second))
+    if candidates:
+        _, _, _, first, second = min(candidates)
+        return first + "\n" + second, False
+
+    # A very long token can leave no usable word boundary. In that case
+    # prefer a punctuation or whitespace break near the limit, and finally
+    # break at the limit itself; inserting a newline never drops text.
+    fallback_positions = [
+        index + 1
+        for index, char in enumerate(text)
+        if char in _SUBTITLE_BREAK_CHARS or char.isspace()
+    ]
+    fallback_positions = [
+        position for position in fallback_positions if 0 < position <= max_line_chars and len(text) - position <= max_line_chars
+    ]
+    if fallback_positions:
+        position = min(fallback_positions, key=lambda item: (abs(item - max_line_chars), item))
+    elif len(text) <= max_line_chars * 2:
+        position = max_line_chars
+    else:
+        return text, True
+    return text[:position].rstrip() + "\n" + text[position:].lstrip(), True
+
+
+def _wrap_two_lines(text: str, words: list[WordTiming], max_line_chars: int) -> str:
+    return _wrap_two_lines_with_status(text, words, max_line_chars)[0]
+
+
+def _format_cue_lines(cue: TranscriptSegment, *, max_line_chars: int, max_lines: int) -> TranscriptSegment:
+    if max_lines != 2 or not cue.words:
+        return cue
+    wrapped = _wrap_two_lines(cue.text, list(cue.words), max_line_chars)
+    if wrapped == cue.text:
+        return cue
+    return TranscriptSegment(
+        start=cue.start,
+        end=cue.end,
+        text=wrapped,
+        words=cue.words,
+        no_speech_prob=cue.no_speech_prob,
+        avg_logprob=cue.avg_logprob,
+    )
+
+
 def split_segment_cues(
     segment: TranscriptSegment,
     max_seconds: float = SUBTITLE_MAX_CUE_SECONDS,
-    max_chars: int = SUBTITLE_MAX_CUE_CHARS,
+    max_chars: int | None = None,
+    *,
+    max_lines: int = SUBTITLE_MAX_LINES,
+    min_seconds: float = SUBTITLE_MIN_CUE_SECONDS,
+    language: str | None = None,
 ) -> list[TranscriptSegment]:
-    """Split one segment into subtitle cues on word boundaries.
+    """Split one segment into readable subtitle cues on word boundaries.
 
     A cue is closed before the word that would push it past the duration
     or character limit (a single word longer than a limit forms its own
@@ -158,21 +336,16 @@ def split_segment_cues(
     words = _usable_words(segment)
     if not words or not _word_text_matches_segment(segment, words):
         return [segment]
-    groups: list[list[WordTiming]] = []
-    current: list[WordTiming] = []
-    current_chars = 0
-    for word in words:
-        if current:
-            start = min(w.start for w in current)
-            end = max(max(w.end for w in current), word.end)
-            if end - start > max_seconds or current_chars + len(word.word) > max_chars:
-                groups.append(current)
-                current = []
-                current_chars = 0
-        current.append(word)
-        current_chars += len(word.word)
-    if current:
-        groups.append(current)
+    max_line_chars = _max_line_chars(language, segment.text)
+    if max_chars is None:
+        max_chars = max_line_chars * max_lines
+    groups = _split_word_groups(
+        words,
+        max_seconds=max_seconds,
+        max_chars=max_chars,
+        min_seconds=min_seconds,
+        max_line_chars=max_line_chars,
+    )
     cues = [_cue_from_words(segment, group) for group in groups]
     repaired: list[TranscriptSegment] = []
     pending: TranscriptSegment | None = None
@@ -189,13 +362,13 @@ def split_segment_cues(
             repaired[-1] = _merge_cues(repaired[-1], pending)
         else:
             return [segment]
-    return repaired or [segment]
+    return [_format_cue_lines(cue, max_line_chars=max_line_chars, max_lines=max_lines) for cue in repaired] or [segment]
 
 
-def _expand_cues(segments: Iterable[TranscriptSegment]) -> list[TranscriptSegment]:
+def _expand_cues(segments: Iterable[TranscriptSegment], language: str | None = None) -> list[TranscriptSegment]:
     cues: list[TranscriptSegment] = []
     for segment in segments:
-        cues.extend(split_segment_cues(segment))
+        cues.extend(split_segment_cues(segment, language=language))
     return cues
 
 
@@ -204,10 +377,10 @@ def segments_to_txt(segments: Iterable[TranscriptSegment]) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def segments_to_srt(segments: Iterable[TranscriptSegment]) -> str:
+def segments_to_srt(segments: Iterable[TranscriptSegment], *, language: str | None = None) -> str:
     blocks = []
     index = 0
-    for cue in _expand_cues(segments):
+    for cue in _expand_cues(segments, language=language):
         text = cue.text.strip()
         if not text or not _is_valid_cue(cue):
             continue
@@ -239,10 +412,10 @@ def _vtt_flag_note(flagged: list[TranscriptSegment]) -> str:
     )
 
 
-def segments_to_vtt(segments: Iterable[TranscriptSegment]) -> str:
+def segments_to_vtt(segments: Iterable[TranscriptSegment], *, language: str | None = None) -> str:
     cues = []
     flagged: list[TranscriptSegment] = []
-    for cue in _expand_cues(segments):
+    for cue in _expand_cues(segments, language=language):
         text = cue.text.strip()
         if not text or not _is_valid_cue(cue):
             continue

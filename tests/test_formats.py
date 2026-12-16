@@ -241,7 +241,13 @@ def test_cue_split_respects_character_limit():
     cues = split_segment_cues(segment)
     assert len(cues) > 1
     assert all(len(cue.text) <= 84 for cue in cues)
-    assert "".join(cue.text for cue in cues).replace(" ", "") == "abcdefghij" * 30
+    assert all(
+        part == "abcdefghij"
+        for cue in cues
+        for line in cue.text.splitlines()
+        for part in line.split(" ")
+    )
+    assert "".join(cue.text for cue in cues).replace(" ", "").replace("\n", "") == "abcdefghij" * 30
 
 
 def test_cue_split_falls_back_to_segment_without_words():
@@ -314,3 +320,72 @@ def test_split_cues_inherit_confidence_flag():
     vtt = segments_to_vtt([segment])
     assert vtt.count("NOTE") == 1
     assert "00:00:00.000-00:00:07.000" in vtt
+
+
+def test_timed_short_utterance_keeps_exact_legacy_subtitle_output():
+    words = (WordTiming(0.0, 0.5, " Hello"), WordTiming(0.5, 1.0, " world."))
+    segment = TranscriptSegment(0.0, 1.0, _joined_words(words), words=words)
+
+    assert segments_to_srt([segment]) == (
+        "1\n"
+        "00:00:00,000 --> 00:00:01,000\n"
+        "Hello world.\n"
+    )
+    assert segments_to_vtt([segment]) == (
+        "WEBVTT\n"
+        "\n"
+        "00:00:00.000 --> 00:00:01.000\n"
+        "Hello world.\n"
+    )
+
+
+def test_readability_rules_wrap_srt_and_vtt_to_two_42_character_lines():
+    words = tuple(WordTiming(i * 0.5, (i + 1) * 0.5, " abcdefghij") for i in range(6))
+    segment = TranscriptSegment(0.0, 3.0, _joined_words(words), words=words)
+
+    srt_block = segments_to_srt([segment]).strip().split("\n\n")[0]
+    srt_lines = srt_block.splitlines()[2:]
+    vtt_block = segments_to_vtt([segment]).removeprefix("WEBVTT\n\n").strip()
+    vtt_lines = vtt_block.splitlines()[1:]
+
+    for lines in (srt_lines, vtt_lines):
+        assert len(lines) == 2
+        assert all(len(line) <= 42 for line in lines)
+    assert srt_lines == vtt_lines == ["abcdefghij abcdefghij abcdefghij"] * 2
+
+
+def test_japanese_line_length_is_language_dependent_and_breaks_after_punctuation():
+    word_texts = ("今日は", "良い", "天気ですね。", "明日も", "良い", "天気に", "なるでしょう。")
+    words = tuple(WordTiming(i * 0.6, (i + 1) * 0.6, text) for i, text in enumerate(word_texts))
+    segment = TranscriptSegment(0.0, 4.2, "".join(word_texts), words=words)
+
+    expected_text = "今日は良い天気ですね。\n明日も良い天気になるでしょう。"
+    assert expected_text in segments_to_srt([segment], language="ja")
+    assert expected_text in segments_to_vtt([segment], language="ja")
+    assert "\n" not in split_segment_cues(segment, language="en")[0].text
+
+    lines = split_segment_cues(segment, language="ja")[0].text.splitlines()
+    assert len(lines) == 2
+    assert all(len(line) <= 16 for line in lines)
+    assert lines[0].endswith("。")
+
+
+def test_split_cues_respect_minimum_display_time_and_monotonic_nonoverlapping_ranges():
+    words = tuple(WordTiming(i * 0.8, (i + 1) * 0.8, " x") for i in range(17))
+    segment = TranscriptSegment(0.0, 13.6, _joined_words(words), words=words)
+
+    cues = split_segment_cues(segment)
+    assert len(cues) == 3
+    assert all(cue.end - cue.start >= 1.0 for cue in cues)
+    assert all(first.end <= second.start + 1e-9 for first, second in zip(cues, cues[1:]))
+    assert segments_to_srt([segment]).count("-->") == len(cues)
+    assert segments_to_vtt([segment]).count("-->") == len(cues)
+
+
+def test_punctuation_is_preferred_over_a_more_balanced_plain_break():
+    word_texts = ("aaaaaa", "bb。", "ccc", "dddddddddddd")
+    words = tuple(WordTiming(float(i), float(i + 1), text) for i, text in enumerate(word_texts))
+    segment = TranscriptSegment(0.0, 4.0, "".join(word_texts), words=words)
+
+    lines = split_segment_cues(segment, language="ja")[0].text.splitlines()
+    assert lines == ["aaaaaabb。", "cccdddddddddddd"]
