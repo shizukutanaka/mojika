@@ -112,11 +112,15 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
    - 形式は `moji.formats.segments_to_txt`、`moji.formats.segments_to_srt`、
      `moji.formats.segments_to_vtt` の3種。
    - 字幕（SRT / VTT）は `moji.formats.split_segment_cues` が単語境界で
-     キューを分割する（上限は `moji.constants.SUBTITLE_MAX_CUE_SECONDS` 秒 /
-     `moji.constants.SUBTITLE_MAX_CUE_CHARS` 字）。単語情報が無いセグメント、
-     または時刻付き単語を連結してもセグメント本文を再現できない（一部の
-     単語時刻が欠けている）セグメントは、従来どおりセグメント単位の
-     キューになる。全文（TXT）は分割しない。
+     キューを分割し、読みやすさ規則として最大 `moji.constants.SUBTITLE_MAX_LINES` 行、
+     最長 `moji.constants.SUBTITLE_MAX_CUE_SECONDS` 秒、最短
+     `moji.constants.SUBTITLE_MIN_CUE_SECONDS` 秒を適用する。1行の最大字数は
+     `moji.constants.SUBTITLE_DEFAULT_MAX_LINE_CHARS` を基準に、日本語・中国語・
+     韓国語では `moji.constants.SUBTITLE_MAX_LINE_CHARS_BY_LANGUAGE` の値へ切り替わる
+     （`moji.pipeline.write_outputs` が検出言語を字幕レンダラーへ渡す）。句読点の直後は
+     行分割位置として優先される。単語情報が無いセグメント、または時刻付き単語を
+     連結してもセグメント本文を再現できない（一部の単語時刻が欠けている）
+     セグメントは、従来どおりセグメント単位のキューになる。全文（TXT）は分割しない。
    - VTT では印の付いたキューの範囲が NOTE コメントに列挙される
      （SRT にはコメント形式が無いため載せず、全文にも印を織り込まない）。
    - 出力先は入力ファイルと同じフォルダ（CLI では出力先を変更可能）。

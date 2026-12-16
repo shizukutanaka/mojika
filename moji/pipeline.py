@@ -32,9 +32,9 @@ def write_outputs(result: TranscriptionResult, source_path: str | Path, output_d
     directory = Path(output_dir) if output_dir is not None else source.parent
     directory.mkdir(parents=True, exist_ok=True)
     renderers = {
-        "txt": segments_to_txt,
-        "srt": segments_to_srt,
-        "vtt": segments_to_vtt,
+        "txt": lambda segments: segments_to_txt(segments),
+        "srt": lambda segments: segments_to_srt(segments, language=result.detected_language),
+        "vtt": lambda segments: segments_to_vtt(segments, language=result.detected_language),
     }
     paths: dict[str, Path] = {}
     for kind, renderer in renderers.items():
