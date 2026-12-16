@@ -17,7 +17,7 @@ Defined in `cases.json`:
 |---|---|---|---|
 | en-accuracy | accuracy | en | Character error rate (CER) on 3 short sentences |
 | ja-accuracy | accuracy | ja | Same yardstick as en-accuracy (report-only, see below) |
-| en-boundary | boundary | en | 12 keyword sentences over ~49 s (crosses Whisper's internal ~30 s window): no dropped sentences, no repeated sentences, sane output length |
+| en-boundary | boundary | en | 12 keyword sentences over ~49 s (crosses Whisper's internal ~30 s window), with no added leading or trailing padding around the first/last sentence: no dropped sentences — including VAD edge clipping at either end — no repeated sentences, sane output length |
 | ja-boundary | boundary | ja | Same design as en-boundary over ~68 s (report-only, see below) |
 | en-silence | nonspeech | en | 20 s of pure silence: any text produced is invented, so every text segment must carry the likely-not-speech flag |
 | en-music | nonspeech | en | 24 s of pure musical tones: same check as en-silence (music is the classic hallucination trigger) |

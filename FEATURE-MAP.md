@@ -43,7 +43,8 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 
 - 位置引数: input（音声・動画ファイル）
 - オプション: `--model-path`（モデルフォルダの上書き）、`--output-dir`
-  （出力先フォルダの上書き）
+  （出力先フォルダの上書き）、`--vad-filter` / `--no-vad-filter`
+  （VAD の明示指定。既定は有効）
 - 終了コード: 0 = 成功、1 = エラー、130 = キャンセル
 - 出力: 検出言語と、生成した txt / srt / vtt のパスを標準出力へ
 
@@ -97,8 +98,10 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 3. 文字起こし: `moji.transcriber.Transcriber` の `moji.transcriber.Transcriber.transcribe`
    - faster-whisper をローカル実行。モデルは small
      （`moji.constants.MODEL_SIZE`）、計算形式は int8
-     （`moji.constants.MODEL_COMPUTE_TYPE`）。beam_size は 5、vad_filter は
-     有効（コード内の固定値）。単語タイムスタンプも有効で、各セグメントは
+     （`moji.constants.MODEL_COMPUTE_TYPE`）。beam_size は 5。vad_filter は
+     既定で有効だが、GUI では `AppConfig.vad_filter`、CLI では
+     `--no-vad-filter` で切り替えられる。単語タイムスタンプも有効で、
+     各セグメントは
      `moji.formats.WordTiming` の列として保持される。
    - 各セグメントはエンジンの信頼度（no_speech_prob / avg_logprob）も
      保持し、`moji.formats.TranscriptSegment.likely_not_speech` が閾値
@@ -161,6 +164,10 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
   - `AppConfig.language`: UI 言語の保存値。空なら OS から検出
     （`moji.i18n.detect_system_language`）。正規化は
     `moji.i18n.normalize_language`。
+  - `AppConfig.vad_filter`: faster-whisper の VAD を使うか。省略 / true
+    が既定（有効）。GUI には専用のスイッチを出さず、JSON で false を
+    指定した場合だけ無効化する。言語切替で設定を保存してもこの値を
+    保持する。
 - 言語の正本: `moji.constants.SUPPORTED_LANGUAGES`（全95言語）と
   `moji.i18n.LANGUAGE_NAMES`（表示名）。既定は `moji.constants.DEFAULT_LANGUAGE`。
 
@@ -178,6 +185,8 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
   `eval/README.md` が正本）。
 - ケース定義: `eval/cases.json`（en/ja accuracy、en/ja boundary、
   en-silence / en-music の6件。日本語の accuracy / boundary は report_only）。
+  boundary の合成音声は先頭文の前・末尾文の後に無音を追加していないため、
+  VAD による文頭・文末の欠落も missing キーワードで検査する。
 - 採点: `eval/metrics.py`（CER、固定規約の WER、境界ケースのキーワード検査）。
 - 高速化ノブの測定: `eval/measure_rtf_wer.py`。RTF と日本語 WER を対で
   記録する固定手順は `eval/RTF-WER-PROCEDURE.md`。

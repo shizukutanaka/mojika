@@ -74,6 +74,16 @@ Inference uses `compute_type="int8"` in `moji/transcriber.py`. Before packaging,
 
 The model ships as a separate download from the app (see the build procedure below), so app updates do not force users to re-download it. For packaging, the downloaded float16 weights are converted to int8 storage with `scripts/quantize_model.py` (the build script runs it automatically), which roughly halves the model size; the runtime configuration and tokenizer files are carried over unchanged. Users place the model package's `models` folder next to the app executable; if no model is found, the app says where it is expected instead of failing silently.
 
+### Advanced transcription setting
+
+faster-whisper voice activity detection (VAD) is enabled by default. To diagnose edge clipping, it can be disabled in `moji_config.json`:
+
+```json
+{"store_url": "", "vad_filter": false}
+```
+
+Restart the app after editing the file. Omit the key, or set it to `true`, to keep the default behavior. The verification CLI also accepts `--no-vad-filter` for one-off comparisons.
+
 ### Windows onedir build procedure
 
 PyInstaller does not cross-compile Windows executables from Linux. Run these steps on Windows.
@@ -182,6 +192,8 @@ CLI 実走確認:
 ```
 
 Windows では `.venv\Scripts\hf.exe` を使います。アプリは実行時にモデルをダウンロードしません。モデルは本体とは別に配布します: パッケージ時に `scripts/quantize_model.py` で int8 保存形式へ変換し（ビルドスクリプトが自動実行）、`models` フォルダとして単体の ZIP にします。利用者はその `models` フォルダをアプリの隣に置きます。
+
+高度な文字起こし設定: faster-whisper の VAD は既定で有効です。文頭・文末の切り落としを調べる場合だけ、`moji_config.json` で `"vad_filter": false` を指定できます。編集後はアプリを再起動してください。キーを省略するか `true` にすると既定挙動です。検証 CLI では `--no-vad-filter` でも切り替えられます。
 
 ### Windows ビルド概要
 
