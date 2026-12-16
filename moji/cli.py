@@ -14,6 +14,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("input", help="audio/video input file")
     parser.add_argument("--model-path", default=None, help="local faster-whisper model directory")
     parser.add_argument("--output-dir", default=None, help="directory for TXT/SRT/VTT outputs")
+    parser.add_argument(
+        "--vad-filter",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="enable faster-whisper voice activity detection (use --no-vad-filter to disable)",
+    )
     return parser
 
 
@@ -24,6 +30,7 @@ def main(argv: list[str] | None = None) -> int:
             args.input,
             output_dir=args.output_dir,
             model_path=args.model_path,
+            vad_filter=args.vad_filter,
             progress_callback=lambda fraction, stage: print(f"{stage}: {fraction * 100:.0f}%"),
         )
     except TranscriptionCancelled:

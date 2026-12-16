@@ -169,3 +169,17 @@ def test_load_model_uses_instance_engine_knobs(monkeypatch, tmp_path):
         "cpu_threads": 2,
         "num_workers": 3,
     }
+
+
+def test_vad_transcription_preserves_engine_edge_segments(monkeypatch):
+    fake_segments = [
+        SimpleNamespace(start=0.0, end=4.0, text="first words"),
+        SimpleNamespace(start=25.0, end=30.0, text="last words"),
+    ]
+    model, result = _run(monkeypatch, fake_segments)
+
+    assert model.calls[0]["vad_filter"] is True
+    assert result.segments[0].start == 0.0
+    assert result.segments[0].text == "first words"
+    assert result.segments[-1].end == 30.0
+    assert result.segments[-1].text == "last words"

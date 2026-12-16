@@ -16,6 +16,7 @@ from .paths import runtime_root
 class AppConfig:
     store_url: str = ""
     language: str = ""
+    vad_filter: bool = True
 
 
 @dataclass(frozen=True)
@@ -61,7 +62,14 @@ def load_config_detailed(path: str | Path | None = None) -> ConfigLoadResult:
     elif language and language not in SUPPORTED_LANGUAGES:
         errors.append(f"unsupported language: {language}")
         language = ""
-    return ConfigLoadResult(AppConfig(store_url=store_url.strip(), language=language), "; ".join(errors))
+    vad_filter = raw.get("vad_filter", True)
+    if not isinstance(vad_filter, bool):
+        errors.append("vad_filter must be a boolean")
+        vad_filter = True
+    return ConfigLoadResult(
+        AppConfig(store_url=store_url.strip(), language=language, vad_filter=vad_filter),
+        "; ".join(errors),
+    )
 
 
 def load_config(path: str | Path | None = None) -> AppConfig:
@@ -97,6 +105,10 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
         data["language"] = config.language
     else:
         data.pop("language", None)
+    if config.vad_filter:
+        data.pop("vad_filter", None)
+    else:
+        data["vad_filter"] = False
     temporary_path = config_path.with_name(config_path.name + ".tmp")
     temporary_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if back_up_existing:

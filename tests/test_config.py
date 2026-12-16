@@ -130,3 +130,34 @@ def test_deeply_nested_config_is_replaced_on_save(tmp_path: Path):
     path.write_text(_deeply_nested_config_payload(), encoding="utf-8")
     save_config(AppConfig(store_url="https://store.example.com/x", language="en"), path)
     assert load_config(path) == AppConfig(store_url="https://store.example.com/x", language="en")
+
+
+def test_vad_filter_defaults_on_and_loads_explicit_false(tmp_path: Path):
+    assert load_config(tmp_path / "missing.json").vad_filter is True
+    path = tmp_path / "vad-off.json"
+    path.write_text(
+        '{"store_url":"https://store.example.com/x","vad_filter":false}',
+        encoding="utf-8",
+    )
+    loaded = load_config(path)
+    assert loaded.vad_filter is False
+    assert loaded.store_url == "https://store.example.com/x"
+
+
+def test_invalid_vad_filter_is_reported_and_falls_back_to_default(tmp_path: Path):
+    path = tmp_path / "invalid-vad.json"
+    path.write_text('{"vad_filter":"off"}', encoding="utf-8")
+    result = load_config_detailed(path)
+    assert result.config.vad_filter is True
+    assert "vad_filter must be a boolean" in result.error
+
+
+def test_vad_filter_false_round_trips_and_true_uses_the_default(tmp_path: Path):
+    path = tmp_path / "config.json"
+    save_config(AppConfig(vad_filter=False), path)
+    assert load_config(path).vad_filter is False
+    assert '"vad_filter": false' in path.read_text(encoding="utf-8")
+
+    save_config(AppConfig(vad_filter=True), path)
+    assert load_config(path).vad_filter is True
+    assert "vad_filter" not in path.read_text(encoding="utf-8")

@@ -11,6 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import moji.app as app_module
+from moji.config import AppConfig
 from moji.formats import TranscriptSegment
 from moji.i18n import Translator
 
@@ -225,3 +226,21 @@ def test_queue_is_fifo_across_completions(tmp_path, monkeypatch):
     assert [thread.args[0] for thread in created] == [first.resolve(), second.resolve()]
     assert app.pending_files == []
     assert Path(created[0].args[0]).name == "first.mp3"
+
+
+def test_transcription_uses_vad_filter_from_loaded_config(tmp_path, monkeypatch):
+    app = make_bare_app()
+    app.config = AppConfig(vad_filter=False)
+    app.after = lambda delay, callback, *args: callback(*args)
+    calls = []
+
+    def fake_transcribe(*args, **kwargs):
+        calls.append((args, kwargs))
+        raise RuntimeError("stop after capture")
+
+    monkeypatch.setattr(app_module, "transcribe_media_file", fake_transcribe)
+    media = make_media_file(tmp_path)
+
+    app_module.MojiApp._run_transcription(app, media)
+
+    assert calls[0][1]["vad_filter"] is False

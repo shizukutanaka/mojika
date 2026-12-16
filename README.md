@@ -14,6 +14,9 @@ The only payment path is an optional pay-what-you-want button shown on the succe
 - Local conversion to mono 16 kHz WAV through ffmpeg
 - Local faster-whisper inference using the small model with `compute_type="int8"`
 - TXT, SRT, and VTT output files
+- Word timestamps captured during transcription, enabling subtitle cue splitting at word boundaries
+- Readable SRT/VTT subtitles: when usable word timings exist, long cues are split on word boundaries using readability limits of 7 seconds per cue, 2 lines per cue, and per-language line lengths (42 characters for most languages, 16 for Japanese/Chinese/Korean)
+- Advisory likely-not-speech flags from engine confidence signals, intended to surface possible hallucinations; the flag never removes text, and VTT files include a NOTE comment identifying flagged cue ranges
 - Result display and copy button
 - 95-language UI switching
 - Progress display and cooperative cancellation
@@ -74,6 +77,16 @@ Inference uses `compute_type="int8"` in `moji/transcriber.py`. Before packaging,
 
 The model ships as a separate download from the app (see the build procedure below), so app updates do not force users to re-download it. For packaging, the downloaded float16 weights are converted to int8 storage with `scripts/quantize_model.py` (the build script runs it automatically), which roughly halves the model size; the runtime configuration and tokenizer files are carried over unchanged. Users place the model package's `models` folder next to the app executable; if no model is found, the app says where it is expected instead of failing silently.
 
+### Advanced transcription setting
+
+faster-whisper voice activity detection (VAD) is enabled by default. To diagnose edge clipping, it can be disabled in `moji_config.json`:
+
+```json
+{"store_url": "", "vad_filter": false}
+```
+
+Restart the app after editing the file. Omit the key, or set it to `true`, to keep the default behavior. The verification CLI also accepts `--no-vad-filter` for one-off comparisons.
+
 ### Windows onedir build procedure
 
 PyInstaller does not cross-compile Windows executables from Linux. Run these steps on Windows.
@@ -91,7 +104,7 @@ PyInstaller does not cross-compile Windows executables from Linux. Run these ste
 5. Configure payment if the store is ready. Edit `moji_config.json`:
 
    ```json
-   {"store_url": "https://example-store.invalid/product"}
+   {"store_url": "https://<your-store-host>/product"}
    ```
 
    Leave it as an empty string to hide the payment button.
@@ -119,14 +132,19 @@ Expected size depends on the exact dependency and ffmpeg builds. Check the final
 
 ### Project layout
 
-- `moji/app.py` — customtkinter desktop UI, worker thread, cancellation, success/payment panel
-- `moji/transcriber.py` — local faster-whisper wrapper
-- `moji/media.py` — input validation and fixed-argument ffmpeg/ffprobe calls
-- `moji/formats.py` — pure TXT/SRT/VTT generation
-- `moji/pricing.py` — pure local cloud-price conversion
+- `moji/__main__.py` — `python -m moji` entry point for the desktop app
+- `moji/app.py` — customtkinter desktop UI, worker thread, cancellation, file queue, success/payment panel
+- `moji/cli.py` — command-line verification runner
+- `moji/config.py` — local configuration load/save and validation for the store URL, UI language, and VAD setting
+- `moji/constants.py` — product, model, language, subtitle, confidence-flag, and pricing constants
+- `moji/formats.py` — pure TXT/SRT/VTT generation, subtitle cue splitting, and confidence-flag rendering
 - `moji/i18n.py` — dictionary-backed strings for 95 languages
+- `moji/media.py` — input validation and fixed-argument ffmpeg/ffprobe calls
+- `moji/paths.py` — runtime path resolution for source checkouts and PyInstaller builds
 - `moji/pipeline.py` — end-to-end conversion, transcription, and output writing
-- `tests/` — unit tests for subtitles, pricing, i18n, config/payment visibility, validation, outputs, and absence of network client code
+- `moji/pricing.py` — pure local cloud-price conversion
+- `moji/transcriber.py` — local faster-whisper wrapper, model discovery, word timings, and cancellation
+- `tests/` — unit tests for subtitles, pricing, i18n, config/payment visibility, validation, outputs, GUI behavior, CLI, evaluation helpers, feature-map drift, and absence of network client code
 
 ### License
 
@@ -146,6 +164,9 @@ Mojika は音声・動画ファイルを利用者の端末内だけで文字起�
 - ffmpeg による mono 16 kHz WAV へのローカル変換
 - faster-whisper small を `compute_type="int8"` でローカル実行
 - TXT / SRT / VTT の保存
+- 文字起こし時に単語タイムスタンプを保持し、字幕キューを単語境界で分割可能にする
+- SRT/VTT の読みやすさ規則: 利用可能な単語タイムスタンプがある場合、7秒・2行・1行42字（日本語・中国語・韓国語は16字）の読みやすさ上限を使い、長いキューを単語境界で分割
+- エンジン信頼度にもとづく「音声でない可能性」フラグ（幻覚の注意情報）。フラグで本文は削除せず、VTT では対象キュー範囲を示す NOTE コメントを記録
 - 結果表示とコピー
 - 95言語 UI 切替
 - 進捗表示とキャンセル
@@ -182,6 +203,8 @@ CLI 実走確認:
 ```
 
 Windows では `.venv\Scripts\hf.exe` を使います。アプリは実行時にモデルをダウンロードしません。モデルは本体とは別に配布します: パッケージ時に `scripts/quantize_model.py` で int8 保存形式へ変換し（ビルドスクリプトが自動実行）、`models` フォルダとして単体の ZIP にします。利用者はその `models` フォルダをアプリの隣に置きます。
+
+高度な文字起こし設定: faster-whisper の VAD は既定で有効です。文頭・文末の切り落としを調べる場合だけ、`moji_config.json` で `"vad_filter": false` を指定できます。編集後はアプリを再起動してください。キーを省略するか `true` にすると既定挙動です。検証 CLI では `--no-vad-filter` でも切り替えられます。
 
 ### Windows ビルド概要
 
