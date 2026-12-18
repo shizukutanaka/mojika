@@ -5,6 +5,7 @@ are loaded. The real measurement command is eval/measure_rtf_wer.py.
 """
 
 import importlib.util
+import json
 from pathlib import Path
 
 _SPEC = importlib.util.spec_from_file_location(
@@ -129,3 +130,21 @@ def test_build_record_schema_omits_case_hypotheses():
     assert record["configuration"]["warmup_first_case"] is True
     assert record["aggregate"]["ja"]["wer"] == 0.2
     assert "hypothesis" not in record["cases"][0]
+
+
+def test_select_cases_skips_malformed_cases_with_reason(monkeypatch, tmp_path, capsys):
+    source = json.loads((Path(__file__).resolve().parent.parent / "eval" / "cases.json").read_text(encoding="utf-8"))
+    source["cases"].append(None)
+    (tmp_path / "cases.json").write_text(json.dumps(source), encoding="utf-8")
+    monkeypatch.setattr(measure.run_eval, "EVAL_DIR", tmp_path)
+
+    selected = measure.select_cases(None)
+
+    assert [case["id"] for case in selected] == [
+        "en-accuracy",
+        "en-boundary",
+        "ja-accuracy",
+        "ja-boundary",
+    ]
+    broken_index = len(source["cases"]) - 1
+    assert f"skipping cases[{broken_index}]: must be a JSON object" in capsys.readouterr().err

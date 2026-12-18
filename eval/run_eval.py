@@ -37,9 +37,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 EVAL_DIR = Path(__file__).resolve().parent
 REPO_ROOT = EVAL_DIR.parent
@@ -49,6 +51,114 @@ sys.path.insert(0, str(EVAL_DIR))
 import metrics  # noqa: E402
 
 from moji.transcriber import Transcriber  # noqa: E402
+
+
+class CaseLoadResult(NamedTuple):
+    cases: list[dict]
+    problems: list[str]
+
+
+_REQUIRED_CASE_KEYS = ("id", "fixture", "kind", "language", "sentences")
+_KNOWN_CASE_KINDS = ("accuracy", "boundary", "nonspeech")
+_THRESHOLD_NUMBER_KEYS = {
+    "accuracy": ("cer_max",),
+    "boundary": ("missing_max", "repeated_max", "length_ratio_max"),
+    "nonspeech": ("unflagged_segments_max",),
+}
+
+
+def _finite_number(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, float) and math.isfinite(value)
+
+
+def validate_case(case: object, index: int) -> list[str]:
+    label = f"cases[{index}]"
+    if not isinstance(case, dict):
+        return [f"skipping {label}: must be a JSON object"]
+    if isinstance(case.get("id"), str):
+        label = f"{label} ({case['id']!r})"
+
+    missing = [key for key in _REQUIRED_CASE_KEYS if key not in case]
+    if missing:
+        return [f"skipping {label}: missing required key(s): {', '.join(missing)}"]
+
+    problems = []
+    if not isinstance(case["id"], str):
+        problems.append("id must be a string")
+    if not isinstance(case["fixture"], str):
+        problems.append("fixture must be a string")
+    if not isinstance(case["language"], str):
+        problems.append("language must be a string")
+    if not isinstance(case["kind"], str):
+        problems.append("kind must be a string")
+    elif case["kind"] not in _KNOWN_CASE_KINDS:
+        problems.append(f"unknown case kind: {case['kind']}")
+
+    sentences = case["sentences"]
+    if not isinstance(sentences, list):
+        problems.append("sentences must be an array")
+    else:
+        for sentence_index, sentence in enumerate(sentences):
+            sentence_label = f"sentences[{sentence_index}]"
+            if not isinstance(sentence, dict):
+                problems.append(f"{sentence_label} must be a JSON object")
+                continue
+            if "text" not in sentence:
+                problems.append(f"{sentence_label} is missing required key: text")
+            elif not isinstance(sentence["text"], str):
+                problems.append(f"{sentence_label}.text must be a string")
+            if case["kind"] == "boundary" and "markers" in sentence:
+                markers = sentence["markers"]
+                if not isinstance(markers, list) or any(not isinstance(marker, str) for marker in markers):
+                    problems.append(f"{sentence_label}.markers must be an array of strings")
+
+    if "report_only" in case and not isinstance(case["report_only"], bool):
+        problems.append("report_only must be a boolean when present")
+
+    thresholds = case.get("thresholds", {})
+    if not isinstance(thresholds, dict):
+        problems.append("thresholds must be a JSON object when present")
+    elif isinstance(case["kind"], str) and case["kind"] in _THRESHOLD_NUMBER_KEYS:
+        for key in _THRESHOLD_NUMBER_KEYS[case["kind"]]:
+            if key in thresholds and not _finite_number(thresholds[key]):
+                problems.append(f"thresholds.{key} must be a finite number when present")
+    return [f"skipping {label}: {problem}" for problem in problems]
+
+
+def validate_cases(raw_cases: list[object]) -> CaseLoadResult:
+    cases = []
+    problems = []
+    for index, case in enumerate(raw_cases):
+        case_problems = validate_case(case, index)
+        if case_problems:
+            problems.extend(case_problems)
+        else:
+            cases.append(case)
+    return CaseLoadResult(cases, problems)
+
+
+def load_cases_detailed(path: str | Path | None = None) -> CaseLoadResult:
+    cases_path = Path(path) if path is not None else EVAL_DIR / "cases.json"
+    try:
+        document = json.loads(cases_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        return CaseLoadResult([], [str(exc)])
+    if not isinstance(document, dict):
+        return CaseLoadResult([], ["top-level value must be a JSON object"])
+    if "cases" not in document:
+        return CaseLoadResult([], ["top-level object is missing required key: cases"])
+    raw_cases = document["cases"]
+    if not isinstance(raw_cases, list):
+        return CaseLoadResult([], ["cases must be an array"])
+    return validate_cases(raw_cases)
+
+
+def load_cases(path: str | Path | None = None) -> list[dict]:
+    return load_cases_detailed(path).cases
 
 
 def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
@@ -141,8 +251,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model-path", default=None, help="local faster-whisper model directory")
     args = parser.parse_args(argv)
 
-    cases = json.loads((EVAL_DIR / "cases.json").read_text(encoding="utf-8"))["cases"]
-    selected = [c for c in cases if args.only is None or c["id"] in args.only]
+    loaded_cases = load_cases_detailed()
+    for problem in loaded_cases.problems:
+        print(f"cases.json: {problem}", file=sys.stderr)
+    selected = [c for c in loaded_cases.cases if args.only is None or c["id"] in args.only]
     if not selected:
         print("no cases selected", file=sys.stderr)
         return 1
