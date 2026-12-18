@@ -36,14 +36,14 @@ DEFAULT_OUTPUT = EVAL_DIR / "measurements" / "rtf-wer.jsonl"
 
 
 def load_cases() -> list[dict]:
-    return run_eval.load_cases()
+    loaded_cases = run_eval.load_cases_detailed(EVAL_DIR / "cases.json")
+    for problem in loaded_cases.problems:
+        print(f"cases.json: {problem}", file=sys.stderr)
+    return loaded_cases.cases
 
 
 def select_cases(case_ids: list[str] | None) -> list[dict]:
-    loaded_cases = run_eval.load_cases_detailed()
-    for problem in loaded_cases.problems:
-        print(f"cases.json: {problem}", file=sys.stderr)
-    cases = loaded_cases.cases
+    cases = load_cases()
     by_id = {case["id"]: case for case in cases}
     selected_ids = list(case_ids or DEFAULT_CASE_IDS)
     unknown = [case_id for case_id in selected_ids if case_id not in by_id]

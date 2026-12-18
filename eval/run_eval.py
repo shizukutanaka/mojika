@@ -157,10 +157,6 @@ def load_cases_detailed(path: str | Path | None = None) -> CaseLoadResult:
     return validate_cases(raw_cases)
 
 
-def load_cases(path: str | Path | None = None) -> list[dict]:
-    return load_cases_detailed(path).cases
-
-
 def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
     fixture_path = EVAL_DIR / case["fixture"]
     started = time.perf_counter()

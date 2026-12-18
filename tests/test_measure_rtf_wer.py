@@ -136,7 +136,7 @@ def test_select_cases_skips_malformed_cases_with_reason(monkeypatch, tmp_path, c
     source = json.loads((Path(__file__).resolve().parent.parent / "eval" / "cases.json").read_text(encoding="utf-8"))
     source["cases"].append(None)
     (tmp_path / "cases.json").write_text(json.dumps(source), encoding="utf-8")
-    monkeypatch.setattr(measure.run_eval, "EVAL_DIR", tmp_path)
+    monkeypatch.setattr(measure, "EVAL_DIR", tmp_path)
 
     selected = measure.select_cases(None)
 
