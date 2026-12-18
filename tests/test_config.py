@@ -1,3 +1,5 @@
+import os
+import stat
 from pathlib import Path
 
 from moji.config import AppConfig, load_config, load_config_detailed, payment_button_visible, save_config
@@ -130,6 +132,23 @@ def test_deeply_nested_config_is_replaced_on_save(tmp_path: Path):
     path.write_text(_deeply_nested_config_payload(), encoding="utf-8")
     save_config(AppConfig(store_url="https://store.example.com/x", language="en"), path)
     assert load_config(path) == AppConfig(store_url="https://store.example.com/x", language="en")
+
+
+def test_save_config_preserves_existing_file_mode_on_config_and_backup(tmp_path: Path):
+    path = tmp_path / "config.json"
+    path.write_bytes(b"not json")
+    os.chmod(path, 0o600)
+    original_mode = stat.S_IMODE(path.stat().st_mode)
+    if os.name != "nt":
+        assert original_mode == 0o600
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="en"), path)
+
+    assert stat.S_IMODE(path.stat().st_mode) == original_mode
+    assert stat.S_IMODE(path.with_name("config.json.bak").stat().st_mode) == original_mode
+
+    save_config(AppConfig(store_url="https://store.example.com/new", language="ja"), path)
+    assert stat.S_IMODE(path.stat().st_mode) == original_mode
 
 
 def test_vad_filter_defaults_on_and_loads_explicit_false(tmp_path: Path):

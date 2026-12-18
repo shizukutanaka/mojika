@@ -82,7 +82,7 @@ def _copy_to_unique_backup(config_path: Path) -> Path:
     while backup_path.exists():
         backup_path = config_path.with_name(f"{config_path.name}.bak.{index}")
         index += 1
-    shutil.copyfile(config_path, backup_path)
+    shutil.copy2(config_path, backup_path)
     return backup_path
 
 
@@ -111,6 +111,8 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
         data["vad_filter"] = False
     temporary_path = config_path.with_name(config_path.name + ".tmp")
     temporary_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if config_path.exists():
+        shutil.copymode(config_path, temporary_path)
     if back_up_existing:
         _copy_to_unique_backup(config_path)
     temporary_path.replace(config_path)
