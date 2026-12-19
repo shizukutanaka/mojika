@@ -1,5 +1,9 @@
+import os
 from pathlib import Path
 
+import pytest
+
+import moji.pipeline as pipeline_module
 from moji.formats import TranscriptSegment, WordTiming
 from moji.pipeline import write_outputs
 from moji.transcriber import TranscriptionResult
@@ -41,3 +45,51 @@ def test_write_outputs_passes_detected_language_to_subtitle_renderers(tmp_path: 
     assert expected in paths["srt"].read_text(encoding="utf-8")
     assert expected in paths["vtt"].read_text(encoding="utf-8")
     assert "\n" not in paths["txt"].read_text(encoding="utf-8").strip()
+
+
+def test_write_outputs_leaves_no_output_set_when_rendering_fails(tmp_path: Path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.write_bytes(b"wav")
+    result = TranscriptionResult(
+        segments=[TranscriptSegment(0, 1, "hello")],
+        duration_seconds=1,
+        detected_language="en",
+        language_probability=0.9,
+    )
+
+    def fail_srt(segments, *, language=None):
+        raise RuntimeError("renderer failed")
+
+    monkeypatch.setattr(pipeline_module, "segments_to_srt", fail_srt)
+
+    with pytest.raises(RuntimeError, match="renderer failed"):
+        write_outputs(result, source)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["sample.wav"]
+
+
+def test_write_outputs_leaves_no_final_or_temporary_files_when_disk_write_fails(tmp_path: Path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.write_bytes(b"wav")
+    result = TranscriptionResult(
+        segments=[TranscriptSegment(0, 1, "hello")],
+        duration_seconds=1,
+        detected_language="en",
+        language_probability=0.9,
+    )
+    real_fsync = os.fsync
+    writes_completed = 0
+
+    def fail_second_write(fd):
+        nonlocal writes_completed
+        writes_completed += 1
+        if writes_completed == 2:
+            raise OSError("simulated disk full during write")
+        return real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", fail_second_write)
+
+    with pytest.raises(OSError, match="simulated disk full"):
+        write_outputs(result, source)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["sample.wav"]
