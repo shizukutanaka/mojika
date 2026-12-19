@@ -45,8 +45,73 @@ import wave
 from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
+REPO_ROOT = EVAL_DIR.parent
+sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(EVAL_DIR))
+
+import run_eval  # noqa: E402
+
 SAMPLE_RATE = 16000
 GAP_SECONDS = 0.8
+
+_KNOWN_SYNTHS = ("flite", "espeak-ng", "silence", "tones")
+_NONSPEECH_SYNTHS = ("silence", "tones")
+
+
+def validate_generation_case(case: dict, index: int) -> list[str]:
+    label = f"cases[{index}] ({case['id']!r})"
+    if "synth" not in case:
+        return [f"skipping {label}: missing required key(s): synth"]
+
+    problems = []
+    synth = case["synth"]
+    known_synth = False
+    if not isinstance(synth, str):
+        problems.append("synth must be a string")
+    elif synth not in _KNOWN_SYNTHS:
+        problems.append(f"unknown synth: {synth}")
+    else:
+        known_synth = True
+
+    if known_synth and synth == "espeak-ng":
+        for sentence_index, sentence in enumerate(case["sentences"]):
+            if "tts_text" in sentence and not isinstance(sentence["tts_text"], str):
+                problems.append(f"sentences[{sentence_index}].tts_text must be a string")
+
+    if known_synth and synth in _NONSPEECH_SYNTHS and "duration_seconds" in case:
+        duration = case["duration_seconds"]
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration):
+            problems.append("duration_seconds must be a finite number when present")
+    return [f"skipping {label}: {problem}" for problem in problems]
+
+
+def load_fixture_cases_detailed(path: str | Path | None = None) -> run_eval.CaseLoadResult:
+    cases_path = Path(path) if path is not None else EVAL_DIR / "cases.json"
+    try:
+        document = json.loads(cases_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError) as exc:
+        return run_eval.CaseLoadResult([], [str(exc)])
+    if not isinstance(document, dict):
+        return run_eval.CaseLoadResult([], ["top-level value must be a JSON object"])
+    if "cases" not in document:
+        return run_eval.CaseLoadResult([], ["top-level object is missing required key: cases"])
+    raw_cases = document["cases"]
+    if not isinstance(raw_cases, list):
+        return run_eval.CaseLoadResult([], ["cases must be an array"])
+
+    cases = []
+    problems = []
+    for index, case in enumerate(raw_cases):
+        case_problems = run_eval.validate_case(case, index)
+        if case_problems:
+            problems.extend(case_problems)
+            continue
+        generation_problems = validate_generation_case(case, index)
+        if generation_problems:
+            problems.extend(generation_problems)
+        else:
+            cases.append(case)
+    return run_eval.CaseLoadResult(cases, problems)
 
 
 def _run(command: list[str]) -> None:
@@ -198,8 +263,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", nargs="*", default=None, help="case ids to generate (default: all)")
     args = parser.parse_args(argv)
 
-    cases = json.loads((EVAL_DIR / "cases.json").read_text(encoding="utf-8"))["cases"]
-    selected = [c for c in cases if args.only is None or c["id"] in args.only]
+    loaded_cases = load_fixture_cases_detailed()
+    if loaded_cases.problems:
+        for problem in loaded_cases.problems:
+            print(f"cases.json: {problem}", file=sys.stderr)
+        print("cases.json: invalid fixture input; no fixtures were generated", file=sys.stderr)
+        return 1
+    selected = [c for c in loaded_cases.cases if args.only is None or c["id"] in args.only]
     if any(c["synth"] in ("flite", "espeak-ng") for c in selected) and shutil.which("ffmpeg") is None:
         print("error: ffmpeg not found on PATH", file=sys.stderr)
         return 1
