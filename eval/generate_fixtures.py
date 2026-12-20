@@ -34,14 +34,15 @@ Usage: .venv/bin/python eval/generate_fixtures.py [--only CASE_ID ...]
 from __future__ import annotations
 
 import argparse
+import array
 import json
 import math
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import wave
+from collections.abc import Iterable
 from pathlib import Path
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -51,8 +52,12 @@ sys.path.insert(0, str(EVAL_DIR))
 
 import run_eval  # noqa: E402
 
+from moji.atomic_io import write_file_atomically  # noqa: E402
+
 SAMPLE_RATE = 16000
 GAP_SECONDS = 0.8
+_WAV_MAX_FRAMES = (0xFFFFFFFF - 36) // 2
+_WAV_WRITE_CHUNK_FRAMES = 8192
 
 _KNOWN_SYNTHS = ("flite", "espeak-ng", "silence", "tones")
 _NONSPEECH_SYNTHS = ("silence", "tones")
@@ -80,8 +85,16 @@ def validate_generation_case(case: dict, index: int) -> list[str]:
 
     if known_synth and synth in _NONSPEECH_SYNTHS and "duration_seconds" in case:
         duration = case["duration_seconds"]
-        if isinstance(duration, bool) or not isinstance(duration, (int, float)) or not math.isfinite(duration):
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or (isinstance(duration, float) and not math.isfinite(duration))
+        ):
             problems.append("duration_seconds must be a finite number when present")
+        elif duration <= 0 or duration * SAMPLE_RATE < 1:
+            problems.append("duration_seconds must produce at least one audio sample when present")
+        elif duration * SAMPLE_RATE > _WAV_MAX_FRAMES:
+            problems.append("duration_seconds must fit within the WAV format when present")
     return [f"skipping {label}: {problem}" for problem in problems]
 
 
@@ -171,21 +184,57 @@ def _silence(out_path: Path) -> None:
     )
 
 
-def _write_wav(path: Path, samples: list[float]) -> None:
-    frames = b"".join(
-        struct.pack("<h", max(-32767, min(32767, int(round(sample * 32767)))))
-        for sample in samples
+def _pack_samples(samples: Iterable[float]) -> bytes:
+    pcm = array.array(
+        "h",
+        (max(-32767, min(32767, int(round(sample * 32767)))) for sample in samples),
     )
+    if sys.byteorder == "big":
+        pcm.byteswap()
+    return pcm.tobytes()
+
+
+def _write_wav(path: Path, frame_chunks: Iterable[bytes]) -> None:
     with wave.open(str(path), "wb") as wav:
         wav.setnchannels(1)
         wav.setsampwidth(2)
         wav.setframerate(SAMPLE_RATE)
-        wav.writeframes(frames)
+        for frames in frame_chunks:
+            wav.writeframes(frames)
+
+
+def _zero_frame_chunks(total: int) -> Iterable[bytes]:
+    chunk = b"\x00\x00" * min(total, _WAV_WRITE_CHUNK_FRAMES)
+    remaining = total
+    while remaining:
+        count = min(remaining, _WAV_WRITE_CHUNK_FRAMES)
+        yield chunk[: count * 2]
+        remaining -= count
 
 
 def _synthesize_silence(case: dict, out_path: Path) -> None:
     duration = float(case.get("duration_seconds", 20))
-    _write_wav(out_path, [0.0] * int(duration * SAMPLE_RATE))
+    _write_wav(out_path, _zero_frame_chunks(int(duration * SAMPLE_RATE)))
+
+
+def _tone_frame_chunks(total: int) -> Iterable[bytes]:
+    melody = [261.63, 329.63, 392.00, 523.25, 392.00, 329.63]  # C4 E4 G4 C5 G4 E4
+    note_seconds = 2.0
+
+    def sample_at(index: int) -> float:
+        t = index / SAMPLE_RATE
+        note = melody[int(t // note_seconds) % len(melody)]
+        local = t % note_seconds
+        envelope = min(1.0, local / 0.05, (note_seconds - local) / 0.05)
+        value = sum(
+            math.sin(2 * math.pi * note * harmonic * t) / harmonic
+            for harmonic in (1, 2, 3)
+        )
+        return 0.25 * envelope * value
+
+    for chunk_start in range(0, total, _WAV_WRITE_CHUNK_FRAMES):
+        chunk_end = min(total, chunk_start + _WAV_WRITE_CHUNK_FRAMES)
+        yield _pack_samples(sample_at(index) for index in range(chunk_start, chunk_end))
 
 
 def _synthesize_tones(case: dict, out_path: Path) -> None:
@@ -196,31 +245,21 @@ def _synthesize_tones(case: dict, out_path: Path) -> None:
     has clear note boundaries, like a simple synthesized melody.
     """
     duration = float(case.get("duration_seconds", 24))
-    melody = [261.63, 329.63, 392.00, 523.25, 392.00, 329.63]  # C4 E4 G4 C5 G4 E4
-    note_seconds = 2.0
-    total = int(duration * SAMPLE_RATE)
-    samples = [0.0] * total
-    for index in range(total):
-        t = index / SAMPLE_RATE
-        note = melody[int(t // note_seconds) % len(melody)]
-        local = t % note_seconds
-        envelope = min(1.0, local / 0.05, (note_seconds - local) / 0.05)
-        value = sum(
-            math.sin(2 * math.pi * note * harmonic * t) / harmonic
-            for harmonic in (1, 2, 3)
-        )
-        samples[index] = 0.25 * envelope * value
-    _write_wav(out_path, samples)
+    _write_wav(out_path, _tone_frame_chunks(int(duration * SAMPLE_RATE)))
 
 
 def build_fixture(case: dict, work_dir: Path) -> Path:
     if case["synth"] in ("silence", "tones"):
         fixture_path = EVAL_DIR / case["fixture"]
         fixture_path.parent.mkdir(parents=True, exist_ok=True)
-        if case["synth"] == "silence":
-            _synthesize_silence(case, fixture_path)
-        else:
-            _synthesize_tones(case, fixture_path)
+
+        def write_nonspeech_fixture(temporary_path: Path) -> None:
+            if case["synth"] == "silence":
+                _synthesize_silence(case, temporary_path)
+            else:
+                _synthesize_tones(case, temporary_path)
+
+        write_file_atomically(fixture_path, write_nonspeech_fixture)
         return fixture_path
     parts: list[Path] = []
     gap_path = work_dir / "gap.wav"
@@ -240,21 +279,27 @@ def build_fixture(case: dict, work_dir: Path) -> Path:
     list_path.write_text("".join(f"file '{part}'\n" for part in parts), encoding="utf-8")
     fixture_path = EVAL_DIR / case["fixture"]
     fixture_path.parent.mkdir(parents=True, exist_ok=True)
-    _run(
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_path),
-            "-c",
-            "copy",
-            str(fixture_path),
-        ]
-    )
+
+    def write_speech_fixture(temporary_path: Path) -> None:
+        _run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "concat",
+                "-safe",
+                "0",
+                "-i",
+                str(list_path),
+                "-c",
+                "copy",
+                "-f",
+                "wav",
+                str(temporary_path),
+            ]
+        )
+
+    write_file_atomically(fixture_path, write_speech_fixture)
     return fixture_path
 
 

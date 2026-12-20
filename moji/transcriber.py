@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -57,9 +58,9 @@ class TranscriptionCancelled(Exception):
 
 
 def _optional_float(value: object) -> float | None:
-    """Best-effort float for engine-reported confidence values.
+    """Best-effort float for an engine-reported numeric value.
 
-    Missing or non-finite values become None so the flag logic can tell
+    Missing or non-finite values become None so callers can tell
     "not reported" apart from a real measurement.
     """
     if value is None:
@@ -68,7 +69,7 @@ def _optional_float(value: object) -> float | None:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         return None
-    return number if number == number and abs(number) != float("inf") else None
+    return number if math.isfinite(number) else None
 
 
 def _word_timings(segment: object) -> tuple[WordTiming, ...]:
@@ -155,27 +156,36 @@ class Transcriber:
         for segment in segments_iter:
             if cancel_event and cancel_event.is_set():
                 raise TranscriptionCancelled()
+            start = _optional_float(getattr(segment, "start", None))
+            end = _optional_float(getattr(segment, "end", None))
             segments.append(
                 TranscriptSegment(
-                    start=float(segment.start),
-                    end=float(segment.end),
+                    start=start if start is not None else float("nan"),
+                    end=end if end is not None else float("nan"),
                     text=str(segment.text).strip(),
                     words=_word_timings(segment),
                     no_speech_prob=_optional_float(getattr(segment, "no_speech_prob", None)),
                     avg_logprob=_optional_float(getattr(segment, "avg_logprob", None)),
                 )
             )
-            if progress_callback and duration and duration > 0:
-                progress_callback(min(0.99, max(0.0, float(segment.end) / duration)))
+            if progress_callback and duration and duration > 0 and end is not None:
+                progress_callback(min(0.99, max(0.0, end / duration)))
 
         if cancel_event and cancel_event.is_set():
             raise TranscriptionCancelled()
         if progress_callback:
             progress_callback(1.0)
-        final_duration = duration if duration is not None else (segments[-1].end if segments else 0.0)
+        final_duration = duration
+        if final_duration is None:
+            final_duration = 0.0
+            for segment in reversed(segments):
+                if math.isfinite(segment.end) and segment.end >= 0:
+                    final_duration = segment.end
+                    break
+        language_probability = _optional_float(getattr(info, "language_probability", None))
         return TranscriptionResult(
             segments=segments,
             duration_seconds=float(final_duration),
             detected_language=str(getattr(info, "language", "") or ""),
-            language_probability=float(getattr(info, "language_probability", 0.0) or 0.0),
+            language_probability=language_probability if language_probability is not None else 0.0,
         )

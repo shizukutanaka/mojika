@@ -5,6 +5,7 @@ records the arguments transcribe() was called with, which pins the
 word_timestamps=True switch that the subtitle cue splitting relies on.
 """
 
+import math
 import sys
 import threading
 from types import SimpleNamespace
@@ -183,3 +184,44 @@ def test_vad_transcription_preserves_engine_edge_segments(monkeypatch):
     assert result.segments[0].text == "first words"
     assert result.segments[-1].end == 30.0
     assert result.segments[-1].text == "last words"
+
+
+def test_transcribe_keeps_text_when_segment_times_are_unusable(monkeypatch):
+    fake_segment = SimpleNamespace(start=None, end=object(), text=" text survives ", words=[])
+
+    _, result = _run(monkeypatch, [fake_segment])
+
+    (segment,) = result.segments
+    assert segment.text == "text survives"
+    assert math.isnan(segment.start)
+    assert math.isnan(segment.end)
+
+
+def test_transcribe_treats_nonfinite_language_probability_as_not_reported(monkeypatch):
+    model = _FakeModel([])
+
+    def transcribe(path, **kwargs):
+        return iter([]), SimpleNamespace(language="en", language_probability=float("nan"))
+
+    model.transcribe = transcribe
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: 30.0)
+
+    result = transcriber.transcribe("unused.wav")
+
+    assert result.language_probability == 0.0
+
+
+def test_transcribe_duration_fallback_ignores_unusable_segment_times(monkeypatch):
+    fake_segment = SimpleNamespace(start=None, end=float("nan"), text="text", words=[])
+    model = _FakeModel([fake_segment])
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: None)
+
+    result = transcriber.transcribe("unused.wav")
+
+    assert result.duration_seconds == 0.0

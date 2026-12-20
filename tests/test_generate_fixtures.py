@@ -4,6 +4,8 @@ import importlib.util
 import json
 from pathlib import Path
 
+import pytest
+
 _SPEC = importlib.util.spec_from_file_location(
     "eval_generate_fixtures", Path(__file__).resolve().parent.parent / "eval" / "generate_fixtures.py"
 )
@@ -128,3 +130,68 @@ def test_generation_validation_rejects_nonnumeric_duration():
     problems = generate_fixtures.validate_generation_case(case, 0)
 
     assert problems == ["skipping cases[0] ('en-test'): duration_seconds must be a finite number when present"]
+
+
+@pytest.mark.parametrize("duration", [-1.0, 0.0, 0.000001])
+def test_generation_validation_rejects_durations_that_silently_generate_empty_audio(duration):
+    case = _valid_case()
+    case["duration_seconds"] = duration
+
+    problems = generate_fixtures.validate_generation_case(case, 0)
+
+    assert problems == [
+        "skipping cases[0] ('en-test'): duration_seconds must produce at least one audio sample when present"
+    ]
+
+
+def test_failed_nonspeech_fixture_write_preserves_the_existing_fixture(monkeypatch, tmp_path):
+    fixture = tmp_path / "fixtures" / "test.wav"
+    fixture.parent.mkdir()
+    fixture.write_bytes(b"previous complete fixture")
+    monkeypatch.setattr(generate_fixtures, "EVAL_DIR", tmp_path)
+
+    def fail_after_partial_write(path, mode):
+        Path(path).write_bytes(b"truncated fixture")
+        raise OSError("simulated disk full during fixture write")
+
+    monkeypatch.setattr(generate_fixtures.wave, "open", fail_after_partial_write)
+
+    with pytest.raises(OSError, match="simulated disk full during fixture write"):
+        generate_fixtures.build_fixture(_valid_case(), tmp_path / "work")
+
+    assert fixture.read_bytes() == b"previous complete fixture"
+    assert [path.name for path in fixture.parent.iterdir()] == ["test.wav"]
+
+
+@pytest.mark.parametrize("duration", [1_000_000.0, 10**1000])
+def test_generation_validation_rejects_durations_that_do_not_fit_in_wav(duration):
+    case = _valid_case()
+    case["duration_seconds"] = duration
+
+    problems = generate_fixtures.validate_generation_case(case, 0)
+
+    assert problems == [
+        "skipping cases[0] ('en-test'): duration_seconds must fit within the WAV format when present"
+    ]
+
+
+@pytest.mark.parametrize("synth", ["silence", "tones"])
+def test_nonspeech_fixture_generation_peak_memory_is_bounded(synth, tmp_path):
+    import tracemalloc
+
+    case = _valid_case()
+    case["synth"] = synth
+    case["duration_seconds"] = 5.0
+    out_path = tmp_path / "out.wav"
+
+    tracemalloc.start()
+    try:
+        if synth == "silence":
+            generate_fixtures._synthesize_silence(case, out_path)
+        else:
+            generate_fixtures._synthesize_tones(case, out_path)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 200_000
