@@ -93,3 +93,30 @@ def test_write_outputs_leaves_no_final_or_temporary_files_when_disk_write_fails(
         write_outputs(result, source)
 
     assert [path.name for path in tmp_path.iterdir()] == ["sample.wav"]
+
+
+def test_write_outputs_removes_already_committed_outputs_when_a_later_rename_fails(tmp_path: Path, monkeypatch):
+    source = tmp_path / "sample.wav"
+    source.write_bytes(b"wav")
+    result = TranscriptionResult(
+        segments=[TranscriptSegment(0, 1, "hello")],
+        duration_seconds=1,
+        detected_language="en",
+        language_probability=0.9,
+    )
+    real_replace = Path.replace
+    rename_count = 0
+
+    def fail_second_rename(self, target):
+        nonlocal rename_count
+        rename_count += 1
+        if rename_count == 2:
+            raise OSError("simulated rename failure")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", fail_second_rename)
+
+    with pytest.raises(OSError, match="simulated rename failure"):
+        write_outputs(result, source)
+
+    assert [path.name for path in tmp_path.iterdir()] == ["sample.wav"]

@@ -40,7 +40,7 @@ import json
 import math
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import NamedTuple
 
 EVAL_DIR = Path(__file__).resolve().parent
@@ -50,6 +50,7 @@ sys.path.insert(0, str(EVAL_DIR))
 
 import metrics  # noqa: E402
 
+from moji.atomic_io import write_text_atomically  # noqa: E402
 from moji.transcriber import Transcriber  # noqa: E402
 
 
@@ -75,6 +76,16 @@ def _finite_number(value: object) -> bool:
     return isinstance(value, float) and math.isfinite(value)
 
 
+def _fixture_stays_inside_eval(fixture: str) -> bool:
+    if not fixture or "\x00" in fixture:
+        return False
+    posix_path = PurePosixPath(fixture)
+    windows_path = PureWindowsPath(fixture)
+    if posix_path.is_absolute() or windows_path.is_absolute() or windows_path.drive:
+        return False
+    return ".." not in posix_path.parts and ".." not in windows_path.parts
+
+
 def validate_case(case: object, index: int) -> list[str]:
     label = f"cases[{index}]"
     if not isinstance(case, dict):
@@ -91,6 +102,8 @@ def validate_case(case: object, index: int) -> list[str]:
         problems.append("id must be a string")
     if not isinstance(case["fixture"], str):
         problems.append("fixture must be a string")
+    elif not _fixture_stays_inside_eval(case["fixture"]):
+        problems.append("fixture must be a non-empty relative path that stays inside the eval directory")
     if not isinstance(case["language"], str):
         problems.append("language must be a string")
     if not isinstance(case["kind"], str):
@@ -220,7 +233,10 @@ def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
         report["flagged_ranges"] = [
             [round(segment.start, 2), round(segment.end, 2)]
             for segment in result.segments
-            if segment.text.strip() and segment.likely_not_speech
+            if segment.text.strip()
+            and segment.likely_not_speech
+            and math.isfinite(segment.start)
+            and math.isfinite(segment.end)
         ]
         unflagged_max = thresholds.get("unflagged_segments_max", 0)
         if len(summary["unflagged_text"]) > unflagged_max:
@@ -288,7 +304,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"       (report-only) {note}")
 
     report_path = EVAL_DIR / "last-report.json"
-    report_path.write_text(json.dumps(reports, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_text_atomically(report_path, json.dumps(reports, ensure_ascii=False, indent=2, allow_nan=False))
     print(f"report: {report_path}")
     return 0 if all(r["passed"] for r in reports) else 1
 

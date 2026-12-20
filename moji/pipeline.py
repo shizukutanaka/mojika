@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-import os
 import threading
-import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .atomic_io import discard_temporary_file, write_text_to_temporary_file
 from .formats import segments_to_srt, segments_to_txt, segments_to_vtt
 from .media import ConversionCancelled, convert_to_wav16k, validate_input_file
 from .transcriber import Transcriber, TranscriptionCancelled, TranscriptionResult
@@ -29,31 +28,6 @@ def _available_path(directory: Path, stem: str, suffix: str) -> Path:
     return candidate
 
 
-def _create_output_temporary(directory: Path) -> tuple[Path, int]:
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    for _ in range(100):
-        temporary_path = directory / f"moji-output-{uuid.uuid4().hex}.tmp"
-        try:
-            descriptor = os.open(temporary_path, flags, 0o666)
-        except FileExistsError:
-            continue
-        return temporary_path, descriptor
-    raise OSError("could not create a unique temporary output file")
-
-
-def _write_output_temporarily(directory: Path, text: str) -> Path:
-    temporary_path, descriptor = _create_output_temporary(directory)
-    try:
-        with os.fdopen(descriptor, "w", encoding="utf-8", newline="\n") as temporary:
-            temporary.write(text)
-            temporary.flush()
-            os.fsync(temporary.fileno())
-    except Exception:
-        temporary_path.unlink(missing_ok=True)
-        raise
-    return temporary_path
-
-
 def write_outputs(result: TranscriptionResult, source_path: str | Path, output_dir: str | Path | None = None) -> dict[str, Path]:
     source = Path(source_path)
     directory = Path(output_dir) if output_dir is not None else source.parent
@@ -66,14 +40,24 @@ def write_outputs(result: TranscriptionResult, source_path: str | Path, output_d
     rendered = {kind: renderer(result.segments) for kind, renderer in renderers.items()}
     paths = {kind: _available_path(directory, source.stem, f".{kind}") for kind in renderers}
     staged: list[tuple[str, Path, Path]] = []
+    committed: list[tuple[Path, int, int]] = []
     try:
         for kind, path in paths.items():
-            staged.append((kind, path, _write_output_temporarily(directory, rendered[kind])))
+            staged.append((kind, path, write_text_to_temporary_file(directory, rendered[kind])))
         for _kind, path, temporary_path in staged:
+            identity = temporary_path.stat()
             temporary_path.replace(path)
+            committed.append((path, identity.st_dev, identity.st_ino))
     except Exception:
+        for path, device, inode in reversed(committed):
+            try:
+                current = path.stat()
+                if (current.st_dev, current.st_ino) == (device, inode):
+                    path.unlink()
+            except OSError:
+                pass
         for _kind, _path, temporary_path in staged:
-            temporary_path.unlink(missing_ok=True)
+            discard_temporary_file(temporary_path)
         raise
     return {kind: path for kind, path, _temporary_path in staged}
 

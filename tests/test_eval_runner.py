@@ -2,7 +2,11 @@
 
 import importlib.util
 import json
+import os
 from pathlib import Path
+
+import pytest
+
 _SPEC = importlib.util.spec_from_file_location(
     "eval_run_eval", Path(__file__).resolve().parent.parent / "eval" / "run_eval.py"
 )
@@ -47,6 +51,37 @@ def test_accuracy_report_carries_rtf_wer_and_cer_counts(monkeypatch):
     assert report["wer_reference_units"] == 2
     assert report["wer_tokenizer"] == "unicode-word"
     assert report["passed"] is True
+
+
+def test_nonspeech_report_omits_flagged_ranges_that_have_no_usable_time():
+    class NanRangeTranscriber:
+        def transcribe(self, path):
+            return TranscriptionResult(
+                segments=[
+                    TranscriptSegment(
+                        start=float("nan"),
+                        end=1.0,
+                        text="invented",
+                        no_speech_prob=0.9,
+                    )
+                ],
+                duration_seconds=1.0,
+                detected_language="en",
+                language_probability=0.9,
+            )
+
+    case = {
+        "id": "noise-test",
+        "kind": "nonspeech",
+        "language": "en",
+        "fixture": "unused.wav",
+        "sentences": [],
+    }
+
+    report = run_eval.evaluate_case(NanRangeTranscriber(), case)
+
+    assert report["flagged_ranges"] == []
+    json.dumps(report, allow_nan=False)
 
 
 def _valid_case(case_id="en-test"):
@@ -141,3 +176,46 @@ def test_validate_case_handles_non_scalar_kind_without_raising():
 
     assert loaded.cases == []
     assert loaded.problems == ["skipping cases[0] ('en-test'): kind must be a string"]
+
+
+def test_validate_cases_rejects_fixture_paths_that_escape_the_eval_root():
+    for fixture in ("", "../escape.wav", "/tmp/escape.wav", "C:/tmp/escape.wav", "..\\escape.wav"):
+        case = _valid_case()
+        case["fixture"] = fixture
+
+        loaded = run_eval.validate_cases([case])
+
+        assert loaded.cases == []
+        assert loaded.problems == [
+            "skipping cases[0] ('en-test'): fixture must be a non-empty relative path that stays inside the eval directory"
+        ]
+
+
+def test_validate_cases_accepts_a_normal_nested_fixture_path():
+    case = _valid_case()
+    case["fixture"] = "fixtures/nested/input.wav"
+
+    loaded = run_eval.validate_cases([case])
+
+    assert loaded.cases == [case]
+    assert loaded.problems == []
+
+
+def test_main_preserves_previous_report_when_the_report_write_fails(monkeypatch, tmp_path, capsys):
+    _write_cases(tmp_path, [_valid_case("selected-ok")])
+    report_path = tmp_path / "last-report.json"
+    report_path.write_text("previous complete report", encoding="utf-8")
+    monkeypatch.setattr(run_eval, "EVAL_DIR", tmp_path)
+    monkeypatch.setattr(run_eval, "Transcriber", lambda model_path=None: FakeTranscriber())
+
+    def fail_report_flush(fd):
+        raise OSError("simulated disk full during report write")
+
+    monkeypatch.setattr(os, "fsync", fail_report_flush)
+
+    with pytest.raises(OSError, match="simulated disk full during report write"):
+        run_eval.main(["--only", "selected-ok", "--model-path", "unused"])
+
+    capsys.readouterr()
+    assert report_path.read_text(encoding="utf-8") == "previous complete report"
+    assert not list(tmp_path.glob("moji-output-*.tmp"))
