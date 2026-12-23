@@ -10,7 +10,9 @@ Scoring (same yardstick for every language, see eval/metrics.py):
   token-based word error rate (WER) using the fixed per-language
   tokenization convention in eval/metrics.py.
 * boundary cases: per-sentence keyword checks for drops ("missing") and
-  repetitions ("repeated"), plus the output/reference length ratio.
+  repetitions ("repeated"), plus the output/reference length ratio and
+  omission runs of 30+ characters ("long_omissions" / "longest_omission")
+  for dropped passages the keyword checks cannot see.
 * nonspeech cases: the fixture contains no speech (silence / music), so
   any text the engine returns is invented; the check is that every such
   segment carries the likely-not-speech flag (see
@@ -63,7 +65,7 @@ _REQUIRED_CASE_KEYS = ("id", "fixture", "kind", "language", "sentences")
 _KNOWN_CASE_KINDS = ("accuracy", "boundary", "nonspeech")
 _THRESHOLD_NUMBER_KEYS = {
     "accuracy": ("cer_max",),
-    "boundary": ("missing_max", "repeated_max", "length_ratio_max"),
+    "boundary": ("missing_max", "repeated_max", "length_ratio_max", "long_omissions_max"),
     "nonspeech": ("unflagged_segments_max",),
 }
 
@@ -212,6 +214,8 @@ def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
         report["missing"] = check["missing"]
         report["repeated"] = check["repeated"]
         report["length_ratio"] = round(check["length_ratio"], 3)
+        report["long_omissions"] = check["long_omissions"]
+        report["longest_omission"] = check["longest_omission"]
         if len(check["missing"]) > thresholds.get("missing_max", 0):
             report["failures"].append(
                 f"missing sentences {check['missing']} exceed allowance {thresholds.get('missing_max', 0)}"
@@ -224,6 +228,12 @@ def evaluate_case(transcriber: Transcriber, case: dict) -> dict:
         if ratio_max is not None and check["length_ratio"] > ratio_max:
             report["failures"].append(
                 f"length ratio {check['length_ratio']:.2f} exceeds threshold {ratio_max}"
+            )
+        omissions_max = thresholds.get("long_omissions_max")
+        if omissions_max is not None and check["long_omissions"] > omissions_max:
+            report["failures"].append(
+                f"long omissions {check['long_omissions']} (longest "
+                f"{check['longest_omission']} chars) exceed allowance {omissions_max}"
             )
     elif case["kind"] == "nonspeech":
         summary = metrics.summarize_nonspeech(result.segments)
@@ -292,7 +302,9 @@ def main(argv: list[str] | None = None) -> int:
         else:
             detail = (
                 f"missing={report['missing']} repeated={report['repeated']} "
-                f"length_ratio={report['length_ratio']:.2f}"
+                f"length_ratio={report['length_ratio']:.2f} "
+                f"long_omissions={report['long_omissions']} "
+                f"longest_omission={report['longest_omission']}"
             )
         print(
             f"[{status}] {report['id']} ({report['language']}, detected "

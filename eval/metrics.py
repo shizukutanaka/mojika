@@ -15,6 +15,10 @@ The yardstick is the same for every language:
   ("marker"): a marker that never appears is a suspected drop, a marker
   that appears more than once is a suspected repetition, and the overall
   output/reference length ratio catches repetition loops that markers miss.
+* Omission runs measure what per-sentence markers cannot: a long
+  consecutive span of the reference that never reaches the output (a
+  dropped passage inside a sentence, or several sentences dropped
+  together), counted with longest_omission_run / count_long_omissions.
 """
 
 from __future__ import annotations
@@ -92,6 +96,133 @@ def character_error_stats(reference: str, hypothesis: str) -> dict:
 def character_error_rate(reference: str, hypothesis: str) -> float:
     """CER over normalized text. 0.0 is a perfect match."""
     return character_error_stats(reference, hypothesis)["cer"]
+
+
+#: An omission run of this many normalized characters is roughly a full
+#: sentence of speech: its absence is a dropped passage, not noise.
+LONG_OMISSION_MIN_RUN = 30
+
+
+def _prune_frontier(
+    states: list[tuple[int, int, int]], min_run: int
+) -> list[tuple[int, int, int]]:
+    """Drop states that another state is at least as good as in every way.
+
+    A state is (deletion run ending here, runs that reached min_run so
+    far, longest run so far). Dominance is only claimed inside one class:
+    a run that has already reached min_run has paid its count, so
+    extending it is free, while a shorter run that has not reached
+    min_run yet may still pay — a small run is therefore NOT at least as
+    good as a crossed run. Inside a class (both runs < min_run, or both
+    >= min_run), a state that is <= in all three components is at least
+    as good under any continuation: extending grows its longest no
+    faster, and its count and longest so far are already no larger.
+    """
+    unique = list(dict.fromkeys(states))
+    return [
+        state
+        for state in unique
+        if not any(
+            other != state
+            and (other[0] < min_run) == (state[0] < min_run)
+            and other[0] <= state[0]
+            and other[1] <= state[1]
+            and other[2] <= state[2]
+            for other in unique
+        )
+    ]
+
+
+def _omission_frontier(ref: str, hyp: str, min_run: int) -> list[tuple[int, int, int]]:
+    """Pareto frontier of omission states over all minimum-cost alignments.
+
+    ``ref`` and ``hyp`` must already be normalized. A deletion run is a
+    maximal consecutive span of reference characters an alignment deletes;
+    a run is counted at the moment it reaches ``min_run`` characters, so
+    a run still open at the end is already counted. Costs follow the
+    ordinary edit distance; per cell only the states reachable by a
+    minimum-cost path survive, pruned by _prune_frontier. The frontier
+    grows with text length even on ordinary prose (tens of states per
+    cell at fixture scale, hundreds on long repetitive text), so the
+    cost grows faster than the plain edit-distance grid; that is
+    acceptable for the shipped evaluation fixtures (a few hundred
+    characters per side) but long or highly repetitive inputs can get
+    slow. Identical texts exit early in _omission_stats.
+    """
+    if not ref:
+        return [(0, 0, 0)]
+    # First row: insertions only, the empty state carries across.
+    prev_costs = list(range(len(hyp) + 1))
+    prev_states: list[list[tuple[int, int, int]]] = [[(0, 0, 0)]] * (len(hyp) + 1)
+    for i, ca in enumerate(ref, start=1):
+        cur_costs = [i]
+        # First column: deletions only — one path, one state.
+        cur_states: list[list[tuple[int, int, int]]] = [
+            [(i, 1 if i >= min_run else 0, i)]
+        ]
+        for j, cb in enumerate(hyp, start=1):
+            moves = [
+                (prev_costs[j - 1] + (0 if ca == cb else 1), prev_states[j - 1], False),
+                (cur_costs[j - 1] + 1, cur_states[j - 1], False),
+                (prev_costs[j] + 1, prev_states[j], True),
+            ]
+            best_cost = min(cost for cost, _, _ in moves)
+            reached: list[tuple[int, int, int]] = []
+            for cost, states, is_deletion in moves:
+                if cost != best_cost:
+                    continue
+                for run, counted, longest in states:
+                    if is_deletion:
+                        run += 1
+                        if run == min_run:
+                            counted += 1
+                        longest = max(longest, run)
+                    else:
+                        run = 0
+                    reached.append((run, counted, longest))
+            cur_costs.append(best_cost)
+            cur_states.append(_prune_frontier(reached, min_run))
+        prev_costs, prev_states = cur_costs, cur_states
+    return prev_states[len(hyp)]
+
+
+def _omission_stats(ref: str, hyp: str, min_run: int) -> tuple[int, int]:
+    """(longest run, count of runs >= min_run), each minimized on its own.
+
+    Both numbers are minima over all minimum-cost alignments of the
+    normalized texts, so an omission is only reported when every optimal
+    alignment has it: the measure never overstates omissions. The two
+    minima need not come from the same alignment.
+    """
+    if ref == hyp:
+        return 0, 0
+    frontier = _omission_frontier(ref, hyp, min_run)
+    longest = min(state[2] for state in frontier)
+    count = min(state[1] for state in frontier)
+    return longest, count
+
+
+def longest_omission_run(reference: str, hypothesis: str) -> int:
+    """Longest consecutive span of the reference missing from the output.
+
+    The minimum over minimum-cost alignments (see _omission_stats), over
+    normalized text. 0 when nothing is omitted.
+    """
+    return _omission_stats(normalize(reference), normalize(hypothesis), 1)[0]
+
+
+def count_long_omissions(
+    reference: str, hypothesis: str, min_run: int = LONG_OMISSION_MIN_RUN
+) -> int:
+    """How many omission runs of at least ``min_run`` characters occur.
+
+    The minimum over minimum-cost alignments (see _omission_stats): a
+    run is counted only when every optimal alignment drops a span of
+    that length somewhere.
+    """
+    if min_run < 1:
+        raise ValueError("min_run must be at least 1")
+    return _omission_stats(normalize(reference), normalize(hypothesis), min_run)[1]
 
 
 def _janome_tokenizer():
@@ -207,6 +338,11 @@ def check_boundary(reference_sentences: list[dict], hypothesis: str) -> dict:
     - missing: indices of sentences whose marker never appears
     - repeated: indices of sentences whose marker appears more than once
     - length_ratio: len(normalized hypothesis) / len(normalized reference)
+    - long_omissions: omission runs of LONG_OMISSION_MIN_RUN+ characters
+      (see count_long_omissions); catches dropped passages the
+      per-sentence markers cannot see, e.g. inside a sentence whose
+      marker survives
+    - longest_omission: the longest single omission run, in characters
     """
     hyp = normalize(hypothesis)
     reference_text = "".join(s.get("text", "") for s in reference_sentences)
@@ -220,8 +356,13 @@ def check_boundary(reference_sentences: list[dict], hypothesis: str) -> dict:
             missing.append(index)
         elif occurrences > 1:
             repeated.append(index)
+    longest_omission, long_omissions = _omission_stats(
+        normalize(reference_text), hyp, LONG_OMISSION_MIN_RUN
+    )
     return {
         "missing": missing,
         "repeated": repeated,
         "length_ratio": (len(hyp) / ref_len) if ref_len else 0.0,
+        "long_omissions": long_omissions,
+        "longest_omission": longest_omission,
     }

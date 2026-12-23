@@ -156,3 +156,135 @@ def test_word_error_stats_japanese_use_token_units_not_characters():
     stats = metrics.word_error_stats("今日は良い天気です", "今日は良い天気です", "ja")
     assert 0 < stats["reference_units"] < len("今日は良い天気です")
     assert stats["errors"] == 0
+
+
+def test_omission_identical_text_has_no_omission():
+    text = "a" * 40 + "b" * 40
+    assert metrics.longest_omission_run(text, text) == 0
+    assert metrics.count_long_omissions(text, text) == 0
+
+
+def test_omission_empty_hypothesis_is_one_run():
+    reference = "a" * 40
+    assert metrics.longest_omission_run(reference, "") == 40
+    assert metrics.count_long_omissions(reference, "") == 1
+    assert metrics.count_long_omissions("short", "") == 0
+
+
+def test_omission_dropped_middle_block_counts_once():
+    reference = "a" * 35 + "b" * 35 + "c" * 35
+    hypothesis = "a" * 35 + "c" * 35
+    assert metrics.longest_omission_run(reference, hypothesis) == 35
+    assert metrics.count_long_omissions(reference, hypothesis) == 1
+
+
+def test_omission_short_drop_is_below_the_long_threshold():
+    reference = "a" * 35 + "b" * 5 + "c" * 35
+    hypothesis = "a" * 35 + "c" * 35
+    assert metrics.longest_omission_run(reference, hypothesis) == 5
+    assert metrics.count_long_omissions(reference, hypothesis) == 0
+    assert metrics.count_long_omissions(reference, hypothesis, min_run=5) == 1
+
+
+def test_omission_two_separate_drops_count_twice():
+    reference = "a" * 35 + "b" * 35 + "c" * 35 + "d" * 35
+    hypothesis = "a" * 35 + "c" * 35
+    assert metrics.longest_omission_run(reference, hypothesis) == 35
+    assert metrics.count_long_omissions(reference, hypothesis) == 2
+
+
+def test_omission_substitutions_are_not_omissions():
+    assert metrics.longest_omission_run("a" * 40, "b" * 40) == 0
+    assert metrics.count_long_omissions("a" * 40, "b" * 40) == 0
+
+
+def test_omission_repetition_does_not_create_an_omission():
+    reference = "a" * 35 + "b" * 35
+    hypothesis = "a" * 35 + "b" * 35 + "b" * 35
+    assert metrics.longest_omission_run(reference, hypothesis) == 0
+    assert metrics.count_long_omissions(reference, hypothesis) == 0
+
+
+def test_omission_rejects_invalid_min_run():
+    import pytest
+
+    with pytest.raises(ValueError):
+        metrics.count_long_omissions("abc", "abc", min_run=0)
+
+
+def test_boundary_check_reports_long_omission_for_dropped_sentence():
+    sentences = [
+        {"text": "a" * 35 + " apple", "markers": ["apple"]},
+        {"text": "b" * 35 + " banana", "markers": ["banana"]},
+        {"text": "c" * 35 + " cherry", "markers": ["cherry"]},
+    ]
+    result = metrics.check_boundary(
+        sentences, "a" * 35 + " apple " + "c" * 35 + " cherry"
+    )
+    assert result["missing"] == [1]
+    assert result["long_omissions"] == 1
+    assert result["longest_omission"] == 41
+
+
+def test_boundary_check_clean_transcript_has_no_long_omission():
+    sentences = [
+        {"text": "a" * 35 + " apple", "markers": ["apple"]},
+        {"text": "b" * 35 + " banana", "markers": ["banana"]},
+    ]
+    result = metrics.check_boundary(
+        sentences, "a" * 35 + " apple " + "b" * 35 + " banana"
+    )
+    assert result["long_omissions"] == 0
+    assert result["longest_omission"] == 0
+
+
+def test_omission_ambiguous_alignment_uses_the_conservative_minimum():
+    # "aaa" vs "a": matching the middle "a" leaves two runs of 1, so no
+    # run of 2 is forced; the measure must not report one.
+    assert metrics.count_long_omissions("aaa", "a", min_run=2) == 0
+    assert metrics.longest_omission_run("aaa", "a") == 1
+    # "aab" vs "a": one run is forced, but a run of 2 is not.
+    assert metrics.count_long_omissions("aab", "a", min_run=1) == 1
+    assert metrics.longest_omission_run("aab", "a") == 1
+
+
+def test_omission_repetitive_text_does_not_coalesce_runs():
+    # 30 of 40 identical characters are missing, but the 10 matches can
+    # be spread evenly through the reference, splitting the deletions
+    # into runs of 3 — no long run is forced, so none is reported.
+    assert metrics.count_long_omissions("a" * 40, "a" * 10) == 0
+    assert metrics.longest_omission_run("a" * 40, "a" * 10) == 3
+
+
+def test_omission_exactly_at_threshold_counts_and_one_below_does_not():
+    reference_at = "a" * 35 + "b" * 30 + "c" * 35
+    reference_below = "a" * 35 + "b" * 29 + "c" * 35
+    hypothesis = "a" * 35 + "c" * 35
+    assert metrics.count_long_omissions(reference_at, hypothesis) == 1
+    assert metrics.count_long_omissions(reference_below, hypothesis) == 0
+    assert metrics.longest_omission_run(reference_below, hypothesis) == 29
+
+
+def test_omission_leading_and_trailing_runs():
+    assert metrics.longest_omission_run("a" * 35 + "b" * 35, "b" * 35) == 35
+    assert metrics.count_long_omissions("a" * 35 + "b" * 35, "b" * 35) == 1
+    assert metrics.longest_omission_run("a" * 35 + "b" * 35, "a" * 35) == 35
+    assert metrics.count_long_omissions("a" * 35 + "b" * 35, "a" * 35) == 1
+
+
+def test_omission_uses_the_same_normalization_as_cer():
+    assert metrics.longest_omission_run("Hello, World!", "hello world") == 0
+    reference = "あ" * 35 + "い" * 35
+    assert metrics.longest_omission_run(reference, "い" * 35) == 35
+    assert metrics.count_long_omissions(reference, "イ" * 35) == 1
+
+
+def test_boundary_check_sees_drop_inside_a_sentence_whose_marker_survives():
+    sentences = [
+        {"text": "apple " + "x" * 40, "markers": ["apple"]},
+        {"text": "b" * 35 + " banana", "markers": ["banana"]},
+    ]
+    result = metrics.check_boundary(sentences, "apple " + "b" * 35 + " banana")
+    assert result["missing"] == []
+    assert result["long_omissions"] == 1
+    assert result["longest_omission"] == 40

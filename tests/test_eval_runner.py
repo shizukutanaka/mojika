@@ -219,3 +219,49 @@ def test_main_preserves_previous_report_when_the_report_write_fails(monkeypatch,
     capsys.readouterr()
     assert report_path.read_text(encoding="utf-8") == "previous complete report"
     assert not list(tmp_path.glob("moji-output-*.tmp"))
+
+
+class _BoundaryTranscriber:
+    """Returns the first sentence whole and drops the second entirely."""
+
+    def transcribe(self, path):
+        return TranscriptionResult(
+            segments=[
+                TranscriptSegment(start=0.0, end=2.0, text="a" * 35 + " apple")
+            ],
+            duration_seconds=10.0,
+            detected_language="en",
+            language_probability=0.99,
+        )
+
+
+def _boundary_case(thresholds):
+    return {
+        "id": "en-boundary-omission",
+        "kind": "boundary",
+        "language": "en",
+        "fixture": "unused.wav",
+        "sentences": [
+            {"text": "a" * 35 + " apple", "markers": ["apple"]},
+            {"text": "b" * 35 + " banana", "markers": ["banana"]},
+        ],
+        "thresholds": thresholds,
+    }
+
+
+def test_boundary_report_carries_omission_fields_without_threshold():
+    report = run_eval.evaluate_case(
+        _BoundaryTranscriber(), _boundary_case({"missing_max": 1})
+    )
+    assert report["long_omissions"] == 1
+    assert report["longest_omission"] == 41
+    assert report["passed"] is True
+
+
+def test_boundary_long_omissions_max_threshold_fails_the_case():
+    report = run_eval.evaluate_case(
+        _BoundaryTranscriber(),
+        _boundary_case({"missing_max": 1, "long_omissions_max": 0}),
+    )
+    assert report["passed"] is False
+    assert any("long omissions" in failure for failure in report["failures"])
