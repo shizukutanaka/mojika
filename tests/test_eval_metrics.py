@@ -272,6 +272,28 @@ def test_omission_leading_and_trailing_runs():
     assert metrics.count_long_omissions("a" * 35 + "b" * 35, "a" * 35) == 1
 
 
+def test_omission_exactly_at_size_limit_is_computed():
+    reference = "a" * metrics.OMISSION_MAX_INPUT_CHARS
+    assert metrics.longest_omission_run(reference, "") == metrics.OMISSION_MAX_INPUT_CHARS
+    assert metrics.count_long_omissions(reference, "") == 1
+    assert metrics.longest_omission_run("", reference) == 0
+    assert metrics.count_long_omissions("", reference) == 0
+
+
+def test_omission_over_size_limit_is_rejected_with_size_and_limit():
+    import pytest
+
+    oversized = "a" * (metrics.OMISSION_MAX_INPUT_CHARS + 1)
+    for pair in ((oversized, ""), ("", oversized)):
+        for function in (metrics.longest_omission_run, metrics.count_long_omissions):
+            with pytest.raises(ValueError) as excinfo:
+                function(*pair)
+            message = str(excinfo.value)
+            assert f"reference={len(metrics.normalize(pair[0]))}" in message
+            assert f"hypothesis={len(metrics.normalize(pair[1]))}" in message
+            assert f"limit={metrics.OMISSION_MAX_INPUT_CHARS}" in message
+
+
 def test_omission_uses_the_same_normalization_as_cer():
     assert metrics.longest_omission_run("Hello, World!", "hello world") == 0
     reference = "あ" * 35 + "い" * 35
