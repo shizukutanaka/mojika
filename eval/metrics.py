@@ -102,6 +102,12 @@ def character_error_rate(reference: str, hypothesis: str) -> float:
 #: sentence of speech: its absence is a dropped passage, not noise.
 LONG_OMISSION_MIN_RUN = 30
 
+#: Maximum normalized characters accepted on either side of an omission
+#: comparison. The exact frontier search grows super-linearly on long or
+#: repetitive text, so larger non-identical inputs are rejected by name
+#: instead of tying up the evaluation run.
+OMISSION_MAX_INPUT_CHARS = 800
+
 
 def _prune_frontier(
     states: list[tuple[int, int, int]], min_run: int
@@ -147,7 +153,10 @@ def _omission_frontier(ref: str, hyp: str, min_run: int) -> list[tuple[int, int,
     cost grows faster than the plain edit-distance grid; that is
     acceptable for the shipped evaluation fixtures (a few hundred
     characters per side) but long or highly repetitive inputs can get
-    slow. Identical texts exit early in _omission_stats.
+    slow. To bound that cost, _omission_stats rejects non-identical
+    inputs when either normalized side exceeds OMISSION_MAX_INPUT_CHARS
+    (800 characters) before calling this function. Identical texts exit
+    early in _omission_stats.
     """
     if not ref:
         return [(0, 0, 0)]
@@ -196,6 +205,13 @@ def _omission_stats(ref: str, hyp: str, min_run: int) -> tuple[int, int]:
     """
     if ref == hyp:
         return 0, 0
+    if len(ref) > OMISSION_MAX_INPUT_CHARS or len(hyp) > OMISSION_MAX_INPUT_CHARS:
+        raise ValueError(
+            "omission metrics input exceeds the size limit: "
+            f"reference={len(ref)} normalized characters, "
+            f"hypothesis={len(hyp)} normalized characters, "
+            f"limit={OMISSION_MAX_INPUT_CHARS} characters per side"
+        )
     frontier = _omission_frontier(ref, hyp, min_run)
     longest = min(state[2] for state in frontier)
     count = min(state[1] for state in frontier)
@@ -206,7 +222,8 @@ def longest_omission_run(reference: str, hypothesis: str) -> int:
     """Longest consecutive span of the reference missing from the output.
 
     The minimum over minimum-cost alignments (see _omission_stats), over
-    normalized text. 0 when nothing is omitted.
+    normalized text. 0 when nothing is omitted. Non-identical inputs with
+    either normalized side over OMISSION_MAX_INPUT_CHARS raise ValueError.
     """
     return _omission_stats(normalize(reference), normalize(hypothesis), 1)[0]
 
@@ -218,7 +235,8 @@ def count_long_omissions(
 
     The minimum over minimum-cost alignments (see _omission_stats): a
     run is counted only when every optimal alignment drops a span of
-    that length somewhere.
+    that length somewhere. Non-identical inputs with either normalized
+    side over OMISSION_MAX_INPUT_CHARS raise ValueError.
     """
     if min_run < 1:
         raise ValueError("min_run must be at least 1")
