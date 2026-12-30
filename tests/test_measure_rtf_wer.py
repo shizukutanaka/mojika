@@ -29,6 +29,13 @@ def _accuracy_report(case_id, language, cer_errors, cer_units, wer_errors, wer_u
     }
 
 
+def test_vad_threshold_argument_defaults_to_engine_default_and_parses():
+    parser = measure.build_parser()
+    base = ["--label", "unit", "--quantization", "int8_float16"]
+    assert parser.parse_args(base).vad_threshold is None
+    assert parser.parse_args(base + ["--vad-threshold", "0.3"]).vad_threshold == 0.3
+
+
 def test_select_cases_defaults_to_speech_cases_not_nonspeech():
     selected = measure.select_cases(None)
     assert [case["id"] for case in selected] == [

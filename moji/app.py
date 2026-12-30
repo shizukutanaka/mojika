@@ -197,6 +197,7 @@ class MojiApp(_BaseRoot):
                 store_url=self.config.store_url,
                 language=code,
                 vad_filter=self.config.vad_filter,
+                vad_threshold=self.config.vad_threshold,
             )
             save_config(self.config)
         except Exception as exc:
@@ -263,6 +264,7 @@ class MojiApp(_BaseRoot):
             result = transcribe_media_file(
                 source,
                 vad_filter=self.config.vad_filter,
+                vad_threshold=self.config.vad_threshold,
                 cancel_event=self.cancel_event,
                 progress_callback=lambda fraction, stage: self.after(0, self._on_progress, fraction, stage),
             )

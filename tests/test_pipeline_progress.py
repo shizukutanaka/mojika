@@ -52,12 +52,38 @@ def test_pipeline_passes_vad_filter_to_constructed_transcriber(tmp_path, monkeyp
     monkeypatch.setattr(pipeline_module, "write_outputs", lambda result, source, output_dir=None: {})
     constructed = []
 
-    def fake_transcriber(model_path=None, vad_filter=True):
-        constructed.append({"model_path": model_path, "vad_filter": vad_filter})
+    def fake_transcriber(model_path=None, vad_filter=True, vad_threshold=None):
+        constructed.append(
+            {"model_path": model_path, "vad_filter": vad_filter, "vad_threshold": vad_threshold}
+        )
         return _Engine()
 
     monkeypatch.setattr(pipeline_module, "Transcriber", fake_transcriber)
 
     transcribe_media_file(source, vad_filter=False)
 
-    assert constructed == [{"model_path": None, "vad_filter": False}]
+    assert constructed == [{"model_path": None, "vad_filter": False, "vad_threshold": None}]
+
+
+def test_pipeline_passes_vad_threshold_to_constructed_transcriber(tmp_path, monkeypatch):
+    source = tmp_path / "clip.wav"
+    source.write_bytes(b"fake media bytes")
+    monkeypatch.setattr(
+        pipeline_module,
+        "convert_to_wav16k",
+        lambda path, cancel_event=None: (path, None),
+    )
+    monkeypatch.setattr(pipeline_module, "write_outputs", lambda result, source, output_dir=None: {})
+    constructed = []
+
+    def fake_transcriber(model_path=None, vad_filter=True, vad_threshold=None):
+        constructed.append(
+            {"model_path": model_path, "vad_filter": vad_filter, "vad_threshold": vad_threshold}
+        )
+        return _Engine()
+
+    monkeypatch.setattr(pipeline_module, "Transcriber", fake_transcriber)
+
+    transcribe_media_file(source, vad_threshold=0.3)
+
+    assert constructed == [{"model_path": None, "vad_filter": True, "vad_threshold": 0.3}]

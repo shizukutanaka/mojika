@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -17,6 +18,22 @@ class AppConfig:
     store_url: str = ""
     language: str = ""
     vad_filter: bool = True
+    vad_threshold: float | None = None
+
+
+def valid_vad_threshold(value: object) -> float | None:
+    """Return value as a VAD threshold, or None when it is not usable.
+
+    A usable threshold is a real number (booleans do not count) that is
+    finite and inside [0.0, 1.0]. Anything else returns None so callers
+    can reject it explicitly instead of silently substituting a value.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+        return None
+    return number
 
 
 @dataclass(frozen=True)
@@ -66,8 +83,18 @@ def load_config_detailed(path: str | Path | None = None) -> ConfigLoadResult:
     if not isinstance(vad_filter, bool):
         errors.append("vad_filter must be a boolean")
         vad_filter = True
+    vad_threshold: float | None = None
+    if "vad_threshold" in raw:
+        vad_threshold = valid_vad_threshold(raw["vad_threshold"])
+        if vad_threshold is None:
+            errors.append("vad_threshold must be a number between 0.0 and 1.0")
     return ConfigLoadResult(
-        AppConfig(store_url=store_url.strip(), language=language, vad_filter=vad_filter),
+        AppConfig(
+            store_url=store_url.strip(),
+            language=language,
+            vad_filter=vad_filter,
+            vad_threshold=vad_threshold,
+        ),
         "; ".join(errors),
     )
 
@@ -109,6 +136,10 @@ def save_config(config: AppConfig, path: str | Path | None = None) -> None:
         data.pop("vad_filter", None)
     else:
         data["vad_filter"] = False
+    if config.vad_threshold is None:
+        data.pop("vad_threshold", None)
+    else:
+        data["vad_threshold"] = config.vad_threshold
     temporary_path = config_path.with_name(config_path.name + ".tmp")
     temporary_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if config_path.exists():

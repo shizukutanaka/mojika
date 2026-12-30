@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .config import valid_vad_threshold
 from .constants import MODEL_COMPUTE_TYPE
 from .formats import TranscriptSegment, WordTiming
 from .media import probe_duration
@@ -100,9 +101,12 @@ class Transcriber:
         compute_type: str = MODEL_COMPUTE_TYPE,
         beam_size: int = 5,
         vad_filter: bool = True,
+        vad_threshold: float | None = None,
         cpu_threads: int = 0,
         num_workers: int = 1,
     ):
+        if vad_threshold is not None and valid_vad_threshold(vad_threshold) is None:
+            raise ValueError("vad_threshold must be a number between 0.0 and 1.0")
         path = Path(model_path).expanduser() if model_path else default_model_path()
         if not path.is_dir() or not (path / "model.bin").is_file():
             raise ModelNotFoundError(f"local faster-whisper model directory not found: {path}")
@@ -110,6 +114,7 @@ class Transcriber:
         self.compute_type = compute_type
         self.beam_size = beam_size
         self.vad_filter = vad_filter
+        self.vad_threshold = valid_vad_threshold(vad_threshold)
         self.cpu_threads = cpu_threads
         self.num_workers = num_workers
         self._model = None
@@ -141,10 +146,21 @@ class Transcriber:
 
         model = self._load_model()
         duration = probe_duration(wav_path)
+        # vad_parameters is passed only when a threshold was configured:
+        # leaving it out entirely keeps the engine's own defaults, so the
+        # unconfigured call is exactly the one from before this knob existed.
+        vad_options: dict[str, object] = {}
+        raw_threshold = getattr(self, "vad_threshold", None)
+        threshold = valid_vad_threshold(raw_threshold)
+        if raw_threshold is not None and threshold is None:
+            raise ValueError("vad_threshold must be a number between 0.0 and 1.0")
+        if threshold is not None:
+            vad_options["vad_parameters"] = {"threshold": threshold}
         segments_iter, info = model.transcribe(
             str(wav_path),
             beam_size=getattr(self, "beam_size", 5),
             vad_filter=getattr(self, "vad_filter", True),
+            **vad_options,
             # Word timings let the subtitle renderers split long segments
             # into readable cues on word boundaries; the segments also
             # keep the engine's per-segment confidence signals
