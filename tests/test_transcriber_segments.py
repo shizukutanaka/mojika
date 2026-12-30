@@ -10,6 +10,8 @@ import sys
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 import moji.transcriber as transcriber_module
 from moji.transcriber import Transcriber
 
@@ -40,6 +42,42 @@ def test_transcribe_requests_word_timestamps(monkeypatch):
     assert model.calls[0]["word_timestamps"] is True
     assert model.calls[0]["beam_size"] == 5
     assert model.calls[0]["vad_filter"] is True
+
+
+def test_transcribe_omits_vad_parameters_when_threshold_is_unset(monkeypatch):
+    model, _ = _run(monkeypatch, [])
+    assert "vad_parameters" not in model.calls[0]
+
+
+def _run_with_threshold(monkeypatch, threshold):
+    model = _FakeModel([])
+    transcriber = object.__new__(Transcriber)
+    transcriber._model = model
+    transcriber._model_lock = threading.Lock()
+    transcriber.vad_threshold = threshold
+    monkeypatch.setattr(transcriber_module, "probe_duration", lambda path: 30.0)
+    transcriber.transcribe("unused.wav")
+    return model
+
+
+def test_transcribe_passes_vad_parameters_when_threshold_is_set(monkeypatch):
+    model = _run_with_threshold(monkeypatch, 0.3)
+    assert model.calls[0]["vad_parameters"] == {"threshold": 0.3}
+
+
+def test_transcribe_rejects_an_invalid_threshold_instead_of_substituting(monkeypatch):
+    with pytest.raises(ValueError):
+        _run_with_threshold(monkeypatch, 1.5)
+
+
+def test_constructor_rejects_an_invalid_vad_threshold(tmp_path):
+    model_dir = tmp_path / "model"
+    model_dir.mkdir()
+    (model_dir / "model.bin").write_bytes(b"stub")
+    with pytest.raises(ValueError):
+        Transcriber(model_dir, vad_threshold="0.3")
+    with pytest.raises(ValueError):
+        Transcriber(model_dir, vad_threshold=float("nan"))
 
 
 def test_transcribe_keeps_words_and_confidence_signals(monkeypatch):

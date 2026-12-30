@@ -239,6 +239,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--compute-type", default=MODEL_COMPUTE_TYPE)
     parser.add_argument("--beam-size", type=int, default=5)
     parser.add_argument("--vad-filter", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument(
+        "--vad-threshold",
+        type=float,
+        default=None,
+        help="VAD speech threshold between 0.0 and 1.0 (default: engine default)",
+    )
     parser.add_argument("--cpu-threads", type=int, default=0, help="0 keeps faster-whisper's automatic default")
     parser.add_argument("--num-workers", type=int, default=1)
     parser.add_argument("--warmup", action=argparse.BooleanOptionalAction, default=True)
@@ -250,6 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.vad_threshold is not None and not 0.0 <= args.vad_threshold <= 1.0:
+        parser.error("vad threshold must be a number between 0.0 and 1.0")
     try:
         cases = select_cases(args.case_ids)
     except ValueError as exc:
@@ -260,6 +268,7 @@ def main(argv: list[str] | None = None) -> int:
         compute_type=args.compute_type,
         beam_size=args.beam_size,
         vad_filter=args.vad_filter,
+        vad_threshold=args.vad_threshold,
         cpu_threads=args.cpu_threads,
         num_workers=args.num_workers,
     )
@@ -271,6 +280,7 @@ def main(argv: list[str] | None = None) -> int:
         "compute_type": args.compute_type,
         "beam_size": args.beam_size,
         "vad_filter": args.vad_filter,
+        "vad_threshold": args.vad_threshold,
         "cpu_threads": args.cpu_threads,
         "num_workers": args.num_workers,
         "language": "auto",

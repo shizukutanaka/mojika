@@ -70,6 +70,7 @@ def transcribe_media_file(
     cancel_event: threading.Event | None = None,
     progress_callback: Callable[[float, str], None] | None = None,
     vad_filter: bool = True,
+    vad_threshold: float | None = None,
 ) -> PipelineResult:
     source = validate_input_file(input_path)
     if progress_callback:
@@ -81,7 +82,9 @@ def transcribe_media_file(
     try:
         if progress_callback:
             progress_callback(0.02, "transcribing")
-        engine = transcriber or Transcriber(model_path=model_path, vad_filter=vad_filter)
+        engine = transcriber or Transcriber(
+            model_path=model_path, vad_filter=vad_filter, vad_threshold=vad_threshold
+        )
 
         def progress(fraction: float) -> None:
             if progress_callback:

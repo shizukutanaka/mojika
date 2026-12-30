@@ -5,8 +5,20 @@ from __future__ import annotations
 import argparse
 import sys
 
+from .config import valid_vad_threshold
 from .pipeline import transcribe_media_file
 from .transcriber import TranscriptionCancelled
+
+
+def _vad_threshold_value(text: str) -> float:
+    try:
+        number = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"vad threshold must be a number: {text!r}") from None
+    threshold = valid_vad_threshold(number)
+    if threshold is None:
+        raise argparse.ArgumentTypeError("vad threshold must be a number between 0.0 and 1.0")
+    return threshold
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -20,6 +32,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=True,
         help="enable faster-whisper voice activity detection (use --no-vad-filter to disable)",
     )
+    parser.add_argument(
+        "--vad-threshold",
+        type=_vad_threshold_value,
+        default=None,
+        metavar="THRESHOLD",
+        help="faster-whisper VAD speech threshold between 0.0 and 1.0 "
+        "(default: engine default, lower values keep more speech)",
+    )
     return parser
 
 
@@ -31,6 +51,7 @@ def main(argv: list[str] | None = None) -> int:
             output_dir=args.output_dir,
             model_path=args.model_path,
             vad_filter=args.vad_filter,
+            vad_threshold=args.vad_threshold,
             progress_callback=lambda fraction, stage: print(f"{stage}: {fraction * 100:.0f}%"),
         )
     except TranscriptionCancelled:

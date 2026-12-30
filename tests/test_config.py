@@ -180,3 +180,30 @@ def test_vad_filter_false_round_trips_and_true_uses_the_default(tmp_path: Path):
     save_config(AppConfig(vad_filter=True), path)
     assert load_config(path).vad_filter is True
     assert "vad_filter" not in path.read_text(encoding="utf-8")
+
+
+def test_vad_threshold_defaults_to_none_and_loads_explicit_value(tmp_path: Path):
+    assert load_config(tmp_path / "missing.json").vad_threshold is None
+    path = tmp_path / "vad-threshold.json"
+    path.write_text('{"vad_threshold":0.3}', encoding="utf-8")
+    assert load_config(path).vad_threshold == 0.3
+
+
+def test_invalid_vad_threshold_is_reported_and_falls_back_to_none(tmp_path: Path):
+    for index, raw_value in enumerate(['"0.3"', "1.5", "-0.1", "true", "NaN"]):
+        path = tmp_path / f"invalid-vad-threshold-{index}.json"
+        path.write_text('{"vad_threshold":' + raw_value + "}", encoding="utf-8")
+        result = load_config_detailed(path)
+        assert result.config.vad_threshold is None
+        assert "vad_threshold must be a number between 0.0 and 1.0" in result.error
+
+
+def test_vad_threshold_round_trips_and_none_uses_the_default(tmp_path: Path):
+    path = tmp_path / "config.json"
+    save_config(AppConfig(vad_threshold=0.3), path)
+    assert load_config(path).vad_threshold == 0.3
+    assert '"vad_threshold": 0.3' in path.read_text(encoding="utf-8")
+
+    save_config(AppConfig(vad_threshold=None), path)
+    assert load_config(path).vad_threshold is None
+    assert "vad_threshold" not in path.read_text(encoding="utf-8")

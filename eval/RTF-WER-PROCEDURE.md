@@ -59,7 +59,7 @@ WER/CER は小さいほど誤りが少ない。表には 2 つの RTF を置く�
   --num-workers 1
 ```
 
-例: VAD だけを止める場合は `--no-vad-filter` にする。量子化を比較する場合は、対象モデルディレクトリを `--model-path` に指定し、実際の保存形式を `--quantization` に書く。特定ケースだけを測る場合は `--case` を繰り返すが、採否に使う正式記録では既定 4 件を使う。
+例: VAD だけを止める場合は `--no-vad-filter` にする。VAD の閾値だけを変える場合は `--vad-threshold 0.3` のように指定する（未指定ならエンジン既定のまま。閾値は `configuration` に記録され、未指定は null になる）。量子化を比較する場合は、対象モデルディレクトリを `--model-path` に指定し、実際の保存形式を `--quantization` に書く。特定ケースだけを測る場合は `--case` を繰り返すが、採否に使う正式記録では既定 4 件を使う。
 
 ## 記録形式
 
@@ -67,7 +67,7 @@ WER/CER は小さいほど誤りが少ない。表には 2 つの RTF を置く�
 
 - `recorded_at` / `label` / `quantization` / `git_commit`
 - `environment`（Python、platform、CPU モデル/数、faster-whisper、ctranslate2、av、janome の版）
-- `configuration`（model path、model.bin のサイズと SHA-256、compute type、beam size、VAD、CPU threads、workers、warmup）
+- `configuration`（model path、model.bin のサイズと SHA-256、compute type、beam size、VAD、VAD threshold（未指定は null）、CPU threads、workers、warmup）
 - `aggregate`（総音声時間、総経過時間、overall RTF、日本語/英語 accuracy 部分集合の RTF・WER・CER と素カウント）
 - `cases`（ケースごとの RTF、WER、CER、境界ケース指標、検出言語。転写本文は measurement artifact に入れない）
 

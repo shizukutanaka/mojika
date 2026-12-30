@@ -44,7 +44,8 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
 - 位置引数: input（音声・動画ファイル）
 - オプション: `--model-path`（モデルフォルダの上書き）、`--output-dir`
   （出力先フォルダの上書き）、`--vad-filter` / `--no-vad-filter`
-  （VAD の明示指定。既定は有効）
+  （VAD の明示指定。既定は有効）、`--vad-threshold`
+  （VAD の音声判定閾値 0.0〜1.0。未指定ならエンジン既定のまま）
 - 終了コード: 0 = 成功、1 = エラー、130 = キャンセル
 - 出力: 検出言語と、生成した txt / srt / vtt のパスを標準出力へ
 
@@ -100,7 +101,10 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
      （`moji.constants.MODEL_SIZE`）、計算形式は int8
      （`moji.constants.MODEL_COMPUTE_TYPE`）。beam_size は 5。vad_filter は
      既定で有効だが、GUI では `AppConfig.vad_filter`、CLI では
-     `--no-vad-filter` で切り替えられる。単語タイムスタンプも有効で、
+     `--no-vad-filter` で切り替えられる。VAD の閾値は
+     `AppConfig.vad_threshold` / CLI の `--vad-threshold` で指定でき、
+     指定時のみ `vad_parameters` としてエンジンへ渡る（未指定時は
+     エンジン既定のまま）。単語タイムスタンプも有効で、
      各セグメントは
      `moji.formats.WordTiming` の列として保持される。
    - 各セグメントはエンジンの信頼度（no_speech_prob / avg_logprob）も
@@ -168,6 +172,10 @@ Mojika の全機能・到達方法・識別子を、現行コードの実測で�
     が既定（有効）。GUI には専用のスイッチを出さず、JSON で false を
     指定した場合だけ無効化する。言語切替で設定を保存してもこの値を
     保持する。
+  - `AppConfig.vad_threshold`: VAD の音声判定閾値（0.0〜1.0）。省略時は
+    None で、エンジン既定のまま（`vad_parameters` 自体を渡さない）。
+    数値でない値や範囲外の値は読み込みエラーとして報告され、None に
+    落ちる。言語切替で設定を保存してもこの値を保持する。
 - 言語の正本: `moji.constants.SUPPORTED_LANGUAGES`（全95言語）と
   `moji.i18n.LANGUAGE_NAMES`（表示名）。既定は `moji.constants.DEFAULT_LANGUAGE`。
 
